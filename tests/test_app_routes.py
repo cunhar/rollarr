@@ -44,6 +44,10 @@ class TestAppRoutes(unittest.TestCase):
         self.assertIn('interval_hours', ag_data)
         self.assertIn('status', ag_data)
 
+        r_recent = self.client.get('/api/recently-downloaded')
+        self.assertEqual(r_recent.status_code, 200)
+        self.assertIn('items', r_recent.get_json())
+
         r_lib = self.client.get('/api/library')
         self.assertEqual(r_lib.status_code, 200)
         self.assertIn('shows', r_lib.get_json())
@@ -66,6 +70,13 @@ class TestAppRoutes(unittest.TestCase):
         self.assertNotIn('Shutdown Watcher', dashboard_html)
         self.assertNotIn('btn-run-poller', dashboard_html)
         self.assertNotIn('btn-run-autograb', dashboard_html)
+
+        # Recently Downloaded placed above Airing This Week calendar on dashboard
+        self.assertIn('id="recently-downloaded-container"', dashboard_html)
+        self.assertLess(
+            dashboard_html.index('id="recently-downloaded-container"'),
+            dashboard_html.index('id="calendar-container"'),
+        )
 
         # All watchers present on activity tab
         self.assertIn('Watched Media Poller', activity_html)
@@ -105,6 +116,35 @@ class TestAppRoutes(unittest.TestCase):
         self.assertEqual(r_del.status_code, 200)
         self.assertFalse(r_del.get_json()['blocklisted'])
         self.assertNotIn(guid, rolarr_app.db.get_blocklisted_guids())
+
+    def test_recently_downloaded_deduplicates_shows_and_sorts(self):
+        from unittest.mock import patch
+
+        fake_shows = [
+            {'id': 1, 'title': 'Dexter: Resurrection', 'year': 2025, 'poster_url': 'http://img/dexter.jpg', 'added_at': '2026-11-20 10:00:00'},
+            {'id': 2, 'title': 'Empty Show', 'year': 2024, 'poster_url': '', 'added_at': '2026-11-29 10:00:00'},
+        ]
+        fake_movies = [
+            {'id': 10, 'title': 'Dune: Part Two', 'year': 2024, 'poster_url': 'http://img/dune.jpg', 'file_path': '/movies/dune.mkv', 'added_at': '2026-11-21 10:00:00'},
+        ]
+        fake_completed = [
+            {'media_type': 'episode', 'media_id': 1, 'title': 'Dexter: Resurrection', 'season': 2, 'episode': 5, 'updated_at': '2026-11-30 18:00:00'},
+            {'media_type': 'episode', 'media_id': 1, 'title': 'Dexter: Resurrection', 'season': 2, 'episode': 4, 'updated_at': '2026-11-30 17:00:00'},
+            {'media_type': 'movie', 'media_id': 10, 'title': 'Dune: Part Two', 'updated_at': '2026-11-30 19:00:00'},
+        ]
+
+        with patch.object(rolarr_app.db, 'list_completed_downloads', return_value=fake_completed), \
+             patch.object(rolarr_app.db, 'list_shows', return_value=fake_shows), \
+             patch.object(rolarr_app.db, 'list_movies', return_value=fake_movies), \
+             patch.object(rolarr_app.media_manager, '_scan_show_episode_files_on_disk', side_effect=lambda t: {(2, 4): '/tv/e4.mkv', (2, 5): '/tv/e5.mkv'} if 'Dexter' in t else {}), \
+             patch('services.media_manager.os.path.isfile', return_value=True):
+            items = rolarr_app.media_manager.get_recently_downloaded(limit=8)
+
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0]['type'], 'movie')
+        self.assertEqual(items[0]['title'], 'Dune: Part Two')
+        self.assertEqual(items[1]['type'], 'tv')
+        self.assertEqual(items[1]['title'], 'Dexter: Resurrection')
 
 
 if __name__ == '__main__':

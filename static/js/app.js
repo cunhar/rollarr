@@ -1367,6 +1367,38 @@ function goToShowEpisode(showId, season, episode) {
     });
 }
 
+function loadRecentlyDownloaded() {
+    const container = el('recently-downloaded-container');
+    if (!container) return;
+    Api.fetchRecentlyDownloaded(8).then(data => {
+        const items = (data && data.items) || [];
+        if (items.length === 0) {
+            container.innerHTML = '';
+            return;
+        }
+        const rows = items.map(it => {
+            const isTv = it.type === 'tv';
+            const badgeCls = isTv ? 'badge-blue' : 'badge-amber';
+            const badgeTxt = isTv ? 'TV' : 'MOVIE';
+            const placeholder = isTv ? 'TV' : 'MOV';
+            return `
+            <div class="cal-row clickable-row" onclick="goToLibraryItemById('${escapeHtml(it.type)}', ${it.id})" title="Open ${escapeHtml(it.title)}">
+                <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+                    ${it.poster_url ? `<img class="lib-thumb" src="${escapeHtml(it.poster_url)}" alt="">` : `<span class="lib-thumb lib-thumb-placeholder">${placeholder}</span>`}
+                    <div style="min-width:0;">
+                        <div><strong class="clickable-title">${escapeHtml(it.title)}</strong>${it.year ? ` <span class="media-year">(${it.year})</span>` : ''}</div>
+                    </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+                    ${it.downloaded_date ? `<span class="ep-airdate">${escapeHtml(formatDate(it.downloaded_date))}</span>` : ''}
+                    <span class="badge ${badgeCls}">${badgeTxt}</span>
+                </div>
+            </div>`;
+        }).join('');
+        container.innerHTML = `<div class="dash-section"><div class="dash-section-header"><span class="section-title" style="margin-bottom:0;">Recently Downloaded</span></div><div class="media-list">${rows}</div></div>`;
+    });
+}
+
 function loadCalendar() {
     const container = el('calendar-container');
     if (!container) return;
@@ -1545,6 +1577,7 @@ function pollAll() {
     Api.fetchDownloadsStatus().then(d => { if (d) updateDownloads(d); });
     Api.fetchActivityLogs().then(d => { if (d) updateActivityLog(d); });
     Api.fetchDiskSpace().then(d => { if (d) renderDiskSpace(d); });
+    loadRecentlyDownloaded();
 }
 
 function pollDiskSpace() {

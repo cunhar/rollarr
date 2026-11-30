@@ -159,6 +159,11 @@ const Api = {
         return res.ok ? await res.json() : null;
     },
 
+    async fetchRecentlyDownloaded(limit = 8) {
+        const res = await fetch(`/api/recently-downloaded?limit=${encodeURIComponent(limit)}`);
+        return res.ok ? await res.json() : null;
+    },
+
     async runAutoGrab() {
         const res = await fetch('/api/autograb-run', { method: 'POST' });
         return { ok: res.ok, data: await res.json() };

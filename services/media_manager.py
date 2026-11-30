@@ -1341,6 +1341,88 @@ def get_airing_this_week(days: int = 7) -> list[dict[str, Any]]:
     return upcoming
 
 
+def _file_mtime_str(path: str) -> str:
+    try:
+        ts = os.path.getmtime(path)
+        return datetime.datetime.fromtimestamp(ts).strftime('%Y-%m-%d %H:%M:%S')
+    except OSError:
+        return ''
+
+
+def get_recently_downloaded(limit: int = 8) -> list[dict[str, Any]]:
+    """
+    Return the most recently downloaded unique TV shows (deduplicated per show,
+    not per episode) and movies currently on disk.
+    """
+    completed = db.list_completed_downloads(limit=250)
+    show_dl_by_id: dict[int, str] = {}
+    show_dl_by_title: dict[str, str] = {}
+    movie_dl_by_id: dict[int, str] = {}
+    movie_dl_by_title: dict[str, str] = {}
+
+    for row in completed:
+        ts = row.get('updated_at') or row.get('created_at') or ''
+        if not ts:
+            continue
+        mtype = (row.get('media_type') or '').lower()
+        mid = row.get('media_id')
+        ctitle = clean_title(row.get('title') or '')
+        if mtype == 'episode':
+            if mid and int(mid) not in show_dl_by_id:
+                show_dl_by_id[int(mid)] = ts
+            if ctitle and ctitle not in show_dl_by_title:
+                show_dl_by_title[ctitle] = ts
+        elif mtype == 'movie':
+            if mid and int(mid) not in movie_dl_by_id:
+                movie_dl_by_id[int(mid)] = ts
+            if ctitle and ctitle not in movie_dl_by_title:
+                movie_dl_by_title[ctitle] = ts
+
+    items: list[dict[str, Any]] = []
+
+    for show in db.list_shows():
+        ep_files = _scan_show_episode_files_on_disk(show['title'])
+        if not ep_files:
+            continue
+        ctitle = clean_title(show['title'])
+        dl_ts = show_dl_by_id.get(int(show['id'])) or show_dl_by_title.get(ctitle) or ''
+        if not dl_ts:
+            mtimes = [_file_mtime_str(fp) for fp in ep_files.values()]
+            dl_ts = max((m for m in mtimes if m), default=show.get('added_at') or '')
+        items.append({
+            'type': 'tv',
+            'id': show['id'],
+            'title': show['title'],
+            'year': show.get('year'),
+            'poster_url': show.get('poster_url') or '',
+            'on_disk_count': len(ep_files),
+            'downloaded_at': dl_ts,
+            'downloaded_date': dl_ts[:10] if dl_ts else '',
+        })
+
+    for movie in db.list_movies():
+        fpath = movie.get('file_path')
+        disk_path = fpath if (fpath and os.path.isfile(fpath)) else find_movie_file_on_disk(movie['title'], movie.get('year'))
+        if not disk_path:
+            continue
+        ctitle = clean_title(movie['title'])
+        dl_ts = movie_dl_by_id.get(int(movie['id'])) or movie_dl_by_title.get(ctitle) or ''
+        if not dl_ts:
+            dl_ts = _file_mtime_str(disk_path) or movie.get('added_at') or ''
+        items.append({
+            'type': 'movie',
+            'id': movie['id'],
+            'title': movie['title'],
+            'year': movie.get('year'),
+            'poster_url': movie.get('poster_url') or '',
+            'downloaded_at': dl_ts,
+            'downloaded_date': dl_ts[:10] if dl_ts else '',
+        })
+
+    items.sort(key=lambda x: (x.get('downloaded_at') or '', (x.get('title') or '').lower()), reverse=True)
+    return items[:max(1, int(limit))]
+
+
 _autograb_log_cb = None
 _autograb_lock = threading.Lock()
 _autograb_state_lock = threading.Lock()

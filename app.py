@@ -492,6 +492,12 @@ def api_calendar():
     return jsonify({'upcoming': media_manager.get_airing_this_week(7)}), 200
 
 
+@app.route('/api/recently-downloaded')
+def api_recently_downloaded():
+    limit = int(request.args.get('limit') or 8)
+    return jsonify({'items': media_manager.get_recently_downloaded(limit=limit)}), 200
+
+
 @app.route('/api/autograb-status')
 def api_autograb_status():
     return jsonify(media_manager.get_autograb_state()), 200

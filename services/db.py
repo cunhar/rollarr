@@ -474,6 +474,15 @@ def list_recent_downloads(limit: int = 20) -> list[dict[str, Any]]:
         return [dict(r) for r in rows]
 
 
+def list_completed_downloads(limit: int = 200) -> list[dict[str, Any]]:
+    with _conn() as c:
+        rows = c.execute(
+            "SELECT * FROM downloads WHERE status = 'completed' ORDER BY updated_at DESC, id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
 # ── Blocklist ────────────────────────────────────────────────────────────────
 
 def add_to_blocklist(nzb_guid: str, nzb_title: str = '', reason: str = ''):
