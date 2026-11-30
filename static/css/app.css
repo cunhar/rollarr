@@ -418,6 +418,61 @@ body {
     color: var(--text-sub);
 }
 
+/* ── Compact Background Services Multi-Bar Card ─────── */
+.svc-card {
+    padding: 0;
+}
+
+.svc-row {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+}
+
+.svc-row:last-child {
+    border-bottom: none;
+}
+
+.svc-row-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 6px;
+    flex-wrap: wrap;
+}
+
+.svc-row-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.svc-row-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.svc-name {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .8px;
+    text-transform: uppercase;
+    color: var(--text);
+}
+
+.svc-stat {
+    font-size: 11px;
+    font-family: var(--mono);
+    color: var(--text-sub);
+}
+
+.svc-row .idle-meta {
+    margin-top: 5px;
+    font-size: 11px;
+}
+
 .badge {
     display: inline-block;
     font-size: 9px;

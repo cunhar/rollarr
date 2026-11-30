@@ -209,7 +209,7 @@ function formatShutdownWatcher(s) {
     if (s.shutdown_mode === 'disabled' || s.status === 'disabled') {
         return {
             label: 'Disabled',
-            detail: 'Power saver & idle host shutdown watcher is disabled'
+            detail: 'Power saver idle host shutdown is disabled'
         };
     }
 
@@ -1628,14 +1628,14 @@ function runPoller() {
     }
     Api.runPoller()
         .then(({ ok, data }) => {
-            showToast(data.message || 'Watched scan triggered', ok ? 'info' : 'err');
+            showToast(data.message || 'Library scan triggered', ok ? 'info' : 'err');
             setTimeout(pollAll, 1000);
         })
         .catch(() => showToast('Failed to trigger scan', 'err'))
         .finally(() => {
             if (btn) {
                 btn.disabled = false;
-                btn.textContent = 'Scan Watched';
+                btn.textContent = 'Scan Now';
             }
         });
 }

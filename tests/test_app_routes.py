@@ -78,11 +78,17 @@ class TestAppRoutes(unittest.TestCase):
             dashboard_html.index('id="calendar-container"'),
         )
 
-        # All watchers present on activity tab
-        self.assertIn('Watched Media Poller', activity_html)
-        self.assertIn('Auto-Grab Watcher', activity_html)
-        self.assertIn('Download Worker &amp; Disk Guard', activity_html)
-        self.assertIn('Shutdown Watcher', activity_html)
+        # All background services consolidated into one compact card on activity tab (no watched/watcher wording)
+        self.assertIn('Background Services', activity_html)
+        self.assertIn('Media Recycler', activity_html)
+        self.assertIn('Auto-Grab', activity_html)
+        self.assertIn('Downloads &amp; Disk Guard', activity_html)
+        self.assertIn('Power Saver', activity_html)
+        svc_start = activity_html.index('id="bg-services-section"')
+        svc_end = activity_html.index('Activity Log')
+        svc_html = activity_html[svc_start:svc_end].lower()
+        self.assertNotIn('watched', svc_html)
+        self.assertNotIn('watcher', svc_html)
 
     def test_pwa_manifest_and_service_worker(self):
         r_man = self.client.get('/manifest.json')
