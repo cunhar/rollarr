@@ -1343,6 +1343,43 @@ def get_airing_this_week(days: int = 7) -> list[dict[str, Any]]:
 
 _autograb_log_cb = None
 _autograb_lock = threading.Lock()
+_autograb_state_lock = threading.Lock()
+_autograb_wake_event = threading.Event()
+
+_autograb_state: dict[str, Any] = {
+    'enabled':          True,
+    'configured':       False,
+    'interval_hours':   6,
+    'poll_interval':    6 * 3600,
+    'status':           'starting',   # starting | idle | running | ok | warning | disabled | not_configured
+    'last_check':       None,
+    'next_check':       None,
+    'queued_session':   0,
+    'last_message':     None,
+}
+
+
+def _update_autograb_state(**kwargs):
+    with _autograb_state_lock:
+        _autograb_state.update(kwargs)
+
+
+def get_autograb_state() -> dict[str, Any]:
+    """Return a thread-safe snapshot of the Auto-Grab watcher state."""
+    hours = int(get_config('AUTO_GRAB_INTERVAL_HOURS', 6) or 0)
+    configured = bool(nzbgeek.get_nzbgeek_api_key() and usenet_downloader.is_nntp_configured())
+    enabled = hours > 0 and configured
+    with _autograb_state_lock:
+        _autograb_state['interval_hours'] = hours
+        _autograb_state['poll_interval'] = hours * 3600
+        _autograb_state['configured'] = configured
+        _autograb_state['enabled'] = enabled
+        if hours <= 0:
+            _autograb_state['status'] = 'disabled'
+            _autograb_state['next_check'] = None
+        elif not configured and _autograb_state.get('status') != 'running':
+            _autograb_state['status'] = 'not_configured'
+        return dict(_autograb_state)
 
 
 def set_autograb_log_callback(fn):
@@ -1496,15 +1533,21 @@ def run_auto_grab() -> dict[str, Any]:
     if not _autograb_lock.acquire(blocking=False):
         return {'status': 'info', 'message': 'Auto-grab already running'}
 
+    now_ts = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    _update_autograb_state(status='running')
     try:
         from services.disk_service import check_disk_space_guard
         low_disk, low_reason = check_disk_space_guard()
         if low_disk:
+            msg = f"Skipped: {low_reason}"
             _ag_log('warning', f"Auto-grab skipped — {low_reason}")
-            return {'status': 'warning', 'message': f"Skipped: {low_reason}"}
+            _update_autograb_state(status='warning', last_check=now_ts, last_message=msg)
+            return {'status': 'warning', 'message': msg}
 
         if not nzbgeek.get_nzbgeek_api_key() or not usenet_downloader.is_nntp_configured():
-            return {'status': 'info', 'message': 'NZBgeek or NNTP not configured'}
+            msg = 'NZBgeek or NNTP not configured'
+            _update_autograb_state(status='not_configured', last_check=now_ts, last_message=msg)
+            return {'status': 'info', 'message': msg}
 
         # Sync watched items from Plex/Jellyfin first so watched-but-not-yet-deleted files are cleaned up
         try:
@@ -1593,6 +1636,12 @@ def run_auto_grab() -> dict[str, Any]:
         else:
             msg = "Auto-grab completed — nothing new to queue"
             logger.info(f"[AutoGrab] {msg}")
+        done_ts = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        with _autograb_state_lock:
+            _autograb_state['status'] = 'ok'
+            _autograb_state['last_check'] = done_ts
+            _autograb_state['queued_session'] = int(_autograb_state.get('queued_session') or 0) + len(queued_items)
+            _autograb_state['last_message'] = msg
         return {'status': 'success', 'message': msg, 'queued': queued_items}
     finally:
         _autograb_lock.release()
@@ -1600,18 +1649,47 @@ def run_auto_grab() -> dict[str, Any]:
 
 def _autograb_loop():
     logger.info("[AutoGrab] Background thread started (initial delay 90s).")
-    time.sleep(90)
+    init_next = (datetime.datetime.now() + datetime.timedelta(seconds=90)).strftime('%Y-%m-%d %H:%M:%S')
+    _update_autograb_state(next_check=init_next)
+    _autograb_wake_event.wait(timeout=90)
+    _autograb_wake_event.clear()
+
     while True:
         try:
             hours = int(get_config('AUTO_GRAB_INTERVAL_HOURS', 6) or 0)
             if hours <= 0:
-                time.sleep(60)
+                _update_autograb_state(status='disabled', next_check=None, interval_hours=0, poll_interval=0)
+                _autograb_wake_event.wait(timeout=10)
+                _autograb_wake_event.clear()
                 continue
+
             run_auto_grab()
-            time.sleep(max(1, hours) * 3600)
+
+            sleep_sec = max(1, hours) * 3600
+            target_time = time.time() + sleep_sec
+            next_ts = (datetime.datetime.now() + datetime.timedelta(seconds=sleep_sec)).strftime('%Y-%m-%d %H:%M:%S')
+            _update_autograb_state(interval_hours=hours, poll_interval=sleep_sec, next_check=next_ts)
+
+            while time.time() < target_time:
+                if _autograb_wake_event.wait(timeout=2):
+                    break
+                cur_hours = int(get_config('AUTO_GRAB_INTERVAL_HOURS', 6) or 0)
+                if cur_hours != hours:
+                    logger.info("[AutoGrab] Interval configuration changed. Adjusting sleep.")
+                    hours = cur_hours
+                    if hours <= 0:
+                        _update_autograb_state(status='disabled', next_check=None, interval_hours=0, poll_interval=0)
+                        break
+                    sleep_sec = max(1, hours) * 3600
+                    target_time = time.time() + sleep_sec
+                    next_ts = (datetime.datetime.now() + datetime.timedelta(seconds=sleep_sec)).strftime('%Y-%m-%d %H:%M:%S')
+                    _update_autograb_state(interval_hours=hours, poll_interval=sleep_sec, next_check=next_ts)
+
+            _autograb_wake_event.clear()
         except Exception as exc:
             logger.error(f"[AutoGrab] Loop error: {exc}")
-            time.sleep(300)
+            _update_autograb_state(status='warning', last_message=f"Loop error: {exc}")
+            time.sleep(60)
 
 
 def start_autograb():

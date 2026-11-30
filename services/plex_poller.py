@@ -78,6 +78,8 @@ def get_state() -> dict:
         plex_url=plex_url or 'Not configured',
         jellyfin_url=jf_url or 'Not configured',
         poll_interval=poll_interval,
+        watchlist_sync=bool(plex_url and plex_token and get_config('PLEX_WATCHLIST_SYNC', True)),
+        delete_watched=bool(get_config('DELETE_WATCHED_EPISODES', True)),
         episodes_session=max(poller_state.get('episodes_session') or 0, int(get_config('STATS_MEDIA_PROCESSED', 0) or 0)),
     )
     with _state_lock:

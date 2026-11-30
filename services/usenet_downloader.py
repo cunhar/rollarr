@@ -412,6 +412,8 @@ def get_status() -> dict[str, Any]:
         'download_paused': is_paused,
         'disk_guard_paused': dg_paused,
         'disk_guard_reason': dg_reason,
+        'min_free_disk_gb': int(get_config('MIN_FREE_DISK_GB', 15) or 0),
+        'subtitles_enabled': bool(get_config('SUBTITLES_ENABLED', True)),
         'downloads': downloads,
     }
 

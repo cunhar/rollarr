@@ -112,6 +112,7 @@ def index():
         rolling_window=media_manager.get_rolling_window(),
         plex_status=plex_watcher.get_state(),
         poller_status=plex_poller.get_state(),
+        autograb_status=media_manager.get_autograb_state(),
         disk_info=get_disk_space_summary(),
     )
 
@@ -489,6 +490,11 @@ def api_releases_blocklist():
 @app.route('/api/calendar')
 def api_calendar():
     return jsonify({'upcoming': media_manager.get_airing_this_week(7)}), 200
+
+
+@app.route('/api/autograb-status')
+def api_autograb_status():
+    return jsonify(media_manager.get_autograb_state()), 200
 
 
 @app.route('/api/autograb-run', methods=['POST'])

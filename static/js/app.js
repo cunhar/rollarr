@@ -337,6 +337,98 @@ function updateEpisodePoller(s) {
     if (bar) {
         bar.style.width = pct + '%';
     }
+    const wlBadge = el('ep-watchlist-badge');
+    if (wlBadge) {
+        wlBadge.style.display = s.watchlist_sync ? '' : 'none';
+    }
+}
+
+function updateAutoGrabWatcher(s) {
+    if (!s) return;
+    const cnt = el('ag-count');
+    if (cnt) {
+        cnt.textContent = s.queued_session || 0;
+        cnt.className = (s.queued_session > 0) ? 'green' : '';
+    }
+
+    const badge = el('ag-status-badge');
+    if (badge) {
+        if (s.status === 'running') {
+            badge.className = 'badge badge-blue';
+            badge.textContent = 'Running';
+        } else if (s.interval_hours <= 0 || s.status === 'disabled') {
+            badge.className = 'badge badge-dim';
+            badge.textContent = 'Disabled';
+        } else if (!s.configured || s.status === 'not_configured') {
+            badge.className = 'badge badge-dim';
+            badge.textContent = 'Not Configured';
+        } else if (s.status === 'warning') {
+            badge.className = 'badge badge-amber';
+            badge.textContent = 'Warning';
+        } else {
+            badge.className = 'badge badge-green';
+            badge.textContent = 'Active';
+        }
+    }
+
+    let pct = 0;
+    let label = 'Next run: —';
+    let barColor = 'var(--accent)';
+
+    if (s.status === 'running') {
+        pct = 100;
+        label = 'Running now...';
+    } else if (s.interval_hours <= 0 || s.status === 'disabled') {
+        pct = 0;
+        label = 'Disabled';
+    } else if (!s.configured) {
+        pct = 0;
+        label = 'Not configured';
+    } else if (s.next_check && s.poll_interval > 0) {
+        const nextTime = new Date(s.next_check.replace(' ', 'T')).getTime();
+        const diffMs = nextTime - Date.now();
+        if (diffMs <= 0) {
+            pct = 100;
+            label = 'Running soon...';
+        } else {
+            const totalMs = s.poll_interval * 1000;
+            const elapsedMs = totalMs - diffMs;
+            pct = Math.min(100, Math.max(0, (elapsedMs / totalMs) * 100));
+            const diffMins = Math.ceil(diffMs / 60000);
+            if (diffMins > 60) {
+                const h = Math.floor(diffMins / 60);
+                const m = diffMins % 60;
+                label = `Next run in ~${h}h ${m}m`;
+            } else {
+                label = `Next run in ~${diffMins} min`;
+            }
+        }
+    }
+
+    if (s.status === 'warning') {
+        barColor = '#e5a00d';
+    }
+
+    setText('ag-next-label', label);
+    const bar = el('ag-bar');
+    if (bar) {
+        bar.style.width = pct + '%';
+        bar.style.background = barColor;
+    }
+
+    let meta = '';
+    if (s.interval_hours <= 0 || s.status === 'disabled') {
+        meta = 'Auto-grab interval is set to 0 (Off) in Config';
+    } else if (!s.configured) {
+        meta = 'Configure NZBgeek & Usenet NNTP in Config to enable';
+    } else {
+        const freq = s.interval_hours === 1 ? 'Every 1h' : `Every ${s.interval_hours}h`;
+        meta = `Last run ${_shortTime(s.last_check)} • Next ${_shortTime(s.next_check)} • ${freq}`;
+        if (s.last_message) {
+            meta += ` • ${s.last_message}`;
+        }
+    }
+    setText('ag-scan-meta', meta);
 }
 
 function updateConnectionPills(d) {
@@ -393,6 +485,76 @@ function updateDownloads(s) {
             container.innerHTML = html.join('');
         }
     }
+
+    // Activity tab: Download Worker & Disk Space Guard watcher card
+    const dls = s.downloads || [];
+    setText('dlw-queue-count', dls.length);
+
+    const dlwBadge = el('dlw-status-badge');
+    const dlwToggle = el('btn-dlw-toggle');
+    const dlwBar = el('dlw-bar');
+    let rateLabel = 'Idle';
+    let barPct = 0;
+    let barColor = 'var(--green)';
+
+    if (s.disk_guard_paused) {
+        if (dlwBadge) { dlwBadge.className = 'badge badge-red'; dlwBadge.textContent = 'Disk Guard'; }
+        rateLabel = 'Paused (Low Disk)';
+        barPct = 100;
+        barColor = '#e05252';
+    } else if (!s.enabled) {
+        if (dlwBadge) { dlwBadge.className = 'badge badge-dim'; dlwBadge.textContent = 'Not Configured'; }
+        rateLabel = 'Not configured';
+        barPct = 0;
+    } else if (s.download_paused) {
+        if (dlwBadge) { dlwBadge.className = 'badge badge-amber'; dlwBadge.textContent = 'Paused'; }
+        rateLabel = 'Paused';
+        barPct = dls.length > 0 ? Math.min(100, Math.max(0, dls[0].progress_pct || 0)) : 0;
+        barColor = '#e5a00d';
+    } else if (dls.length > 0) {
+        if (dlwBadge) { dlwBadge.className = 'badge badge-green'; dlwBadge.textContent = 'Active'; }
+        rateLabel = s.download_rate_bps > 0 ? s.download_rate : (dls[0].status || 'Active');
+        barPct = Math.min(100, Math.max(0, dls[0].progress_pct || 0));
+        barColor = 'var(--accent)';
+    } else {
+        if (dlwBadge) { dlwBadge.className = 'badge badge-green'; dlwBadge.textContent = 'Idle'; }
+        rateLabel = 'Idle';
+        barPct = 0;
+    }
+
+    if (dlwToggle) {
+        if (s.download_paused) {
+            dlwToggle.textContent = 'Resume';
+            dlwToggle.setAttribute('onclick', 'resumeDownloads()');
+        } else {
+            dlwToggle.textContent = 'Pause';
+            dlwToggle.setAttribute('onclick', 'pauseDownloads()');
+        }
+    }
+
+    setText('dlw-rate-label', rateLabel);
+    if (dlwBar) {
+        dlwBar.style.width = barPct + '%';
+        dlwBar.style.background = barColor;
+    }
+
+    const metaParts = [];
+    if (s.disk_guard_paused) {
+        metaParts.push(s.disk_guard_reason || 'Low disk space — downloads paused');
+    } else if (s.min_free_disk_gb && s.min_free_disk_gb > 0) {
+        metaParts.push(`Disk Guard: OK (min ${s.min_free_disk_gb} GB free)`);
+    } else {
+        metaParts.push('Disk Guard: Off');
+    }
+    if (dls.length > 0) {
+        metaParts.push(`Active: ${dls[0].media_label || dls[0].name} (${dls[0].progress_pct || 0}%)`);
+    } else if (s.enabled) {
+        metaParts.push('Waiting for queued downloads');
+    }
+    if (s.subtitles_enabled !== undefined) {
+        metaParts.push(`Subtitles: ${s.subtitles_enabled ? 'On' : 'Off'}`);
+    }
+    setText('dlw-meta', metaParts.join(' • '));
 }
 
 function moveDownload(id, direction) {
@@ -1379,6 +1541,7 @@ function pollAll() {
     Api.fetchConnectionStatus().then(d => { if (d) updateConnectionPills(d); });
     Api.fetchPlexStatus().then(d => { if (d) updateShutdownWatcher(d); });
     Api.fetchPollerStatus().then(d => { if (d) updateEpisodePoller(d); });
+    Api.fetchAutoGrabStatus().then(d => { if (d) updateAutoGrabWatcher(d); });
     Api.fetchDownloadsStatus().then(d => { if (d) updateDownloads(d); });
     Api.fetchActivityLogs().then(d => { if (d) updateActivityLog(d); });
     Api.fetchDiskSpace().then(d => { if (d) renderDiskSpace(d); });

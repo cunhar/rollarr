@@ -20,6 +20,11 @@ const Api = {
         return res.ok ? await res.json() : null;
     },
 
+    async fetchAutoGrabStatus() {
+        const res = await fetch('/api/autograb-status');
+        return res.ok ? await res.json() : null;
+    },
+
     async fetchDownloadsStatus() {
         const res = await fetch('/api/downloads-status');
         return res.ok ? await res.json() : null;

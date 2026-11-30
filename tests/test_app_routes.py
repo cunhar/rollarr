@@ -33,12 +33,45 @@ class TestAppRoutes(unittest.TestCase):
 
         r_dl = self.client.get('/api/downloads-status')
         self.assertEqual(r_dl.status_code, 200)
-        self.assertIn('downloads', r_dl.get_json())
+        dl_data = r_dl.get_json()
+        self.assertIn('downloads', dl_data)
+        self.assertIn('min_free_disk_gb', dl_data)
+
+        r_ag = self.client.get('/api/autograb-status')
+        self.assertEqual(r_ag.status_code, 200)
+        ag_data = r_ag.get_json()
+        self.assertIn('enabled', ag_data)
+        self.assertIn('interval_hours', ag_data)
+        self.assertIn('status', ag_data)
 
         r_lib = self.client.get('/api/library')
         self.assertEqual(r_lib.status_code, 200)
         self.assertIn('shows', r_lib.get_json())
         self.assertIn('movies', r_lib.get_json())
+
+    def test_watchers_rendered_on_activity_tab_not_dashboard(self):
+        res = self.client.get('/')
+        self.assertEqual(res.status_code, 200)
+        html = res.get_data(as_text=True)
+
+        dash_start = html.index('id="panel-dashboard"')
+        dash_end = html.index('<!-- /panel-dashboard -->')
+        dashboard_html = html[dash_start:dash_end]
+
+        act_start = html.index('id="panel-activity"')
+        act_end = html.index('id="panel-config"')
+        activity_html = html[act_start:act_end]
+
+        # Watchers removed from dashboard
+        self.assertNotIn('Shutdown Watcher', dashboard_html)
+        self.assertNotIn('btn-run-poller', dashboard_html)
+        self.assertNotIn('btn-run-autograb', dashboard_html)
+
+        # All watchers present on activity tab
+        self.assertIn('Watched Media Poller', activity_html)
+        self.assertIn('Auto-Grab Watcher', activity_html)
+        self.assertIn('Download Worker &amp; Disk Guard', activity_html)
+        self.assertIn('Shutdown Watcher', activity_html)
 
     def test_pwa_manifest_and_service_worker(self):
         r_man = self.client.get('/manifest.json')
