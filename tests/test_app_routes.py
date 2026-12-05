@@ -152,6 +152,22 @@ class TestAppRoutes(unittest.TestCase):
         self.assertEqual(items[1]['type'], 'tv')
         self.assertEqual(items[1]['title'], 'Dexter: Resurrection')
 
+    def test_startup_logs_to_activity_log(self):
+        from unittest.mock import patch
+
+        with patch.object(rolarr_app.activity_log, 'log_call') as mock_log, \
+             patch.object(rolarr_app.plex_poller, 'start') as mock_poller, \
+             patch.object(rolarr_app.plex_watcher, 'start') as mock_watcher, \
+             patch.object(rolarr_app.usenet_downloader, 'start') as mock_dl, \
+             patch.object(rolarr_app.media_manager, 'start_autograb') as mock_ag:
+            rolarr_app.start_background_services()
+
+        mock_log.assert_called_once_with('info', 'Rolarr started')
+        mock_poller.assert_called_once()
+        mock_watcher.assert_called_once()
+        mock_dl.assert_called_once()
+        mock_ag.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()

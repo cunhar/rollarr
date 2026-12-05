@@ -56,11 +56,18 @@ plex_watcher.set_log_callback(activity_log.log_call)
 usenet_downloader.set_log_callback(activity_log.log_call)
 media_manager.set_autograb_log_callback(activity_log.log_call)
 
-if not os.environ.get('ROLARR_NO_BACKGROUND'):
+def start_background_services():
+    """Record application startup and launch background worker threads."""
+    activity_log.log_call('info', 'Rolarr started')
+    logger.info("Rolarr started.")
     plex_poller.start()
     plex_watcher.start()
     usenet_downloader.start()
     media_manager.start_autograb()
+
+
+if not os.environ.get('ROLARR_NO_BACKGROUND'):
+    start_background_services()
 
 
 # ── Live Service Connection Checks ───────────────────────────────────────────
