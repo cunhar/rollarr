@@ -168,6 +168,50 @@ class TestAppRoutes(unittest.TestCase):
         mock_dl.assert_called_once()
         mock_ag.assert_called_once()
 
+    def test_power_action_options_and_commands(self):
+        from unittest.mock import patch
+        from services import plex_watcher
+
+        # Settings UI renders power action dropdown with shutdown, hibernate, sleep
+        res = self.client.get('/')
+        self.assertEqual(res.status_code, 200)
+        html = res.get_data(as_text=True)
+        self.assertIn('id="cfg-PLEX_POWER_ACTION"', html)
+        self.assertIn('value="shutdown"', html)
+        self.assertIn('value="hibernate"', html)
+        self.assertIn('value="sleep"', html)
+
+        # Command builder handles all three actions with and without password
+        self.assertEqual(
+            plex_watcher._build_power_command('shutdown', ''),
+            'sudo shutdown -h now || sudo poweroff',
+        )
+        self.assertEqual(
+            plex_watcher._build_power_command('hibernate', ''),
+            'sudo systemctl hibernate || sudo pm-hibernate',
+        )
+        self.assertEqual(
+            plex_watcher._build_power_command('sleep', 'pw'),
+            'echo "pw" | sudo -S systemctl suspend || echo "pw" | sudo -S pm-suspend',
+        )
+
+        # Dry-run respects configured power action and state exposes power_action
+        cfg_values = {
+            'PLEX_SHUTDOWN_MODE': 'dry_run',
+            'PLEX_POWER_ACTION': 'hibernate',
+            'SSH_HOST': '127.0.0.1',
+            'SSH_PORT': 22,
+            'SSH_USER': 'ricardo',
+            'SSH_PASSWORD': '',
+            'SSH_KEY_PATH': '',
+        }
+        with patch.object(plex_watcher, 'get_config', side_effect=lambda k, d=None: cfg_values.get(k, d)):
+            ok, msg = plex_watcher._ssh_shutdown()
+            self.assertTrue(ok)
+            self.assertIn('systemctl hibernate', msg)
+            state = plex_watcher.get_state(refresh_live=False)
+            self.assertEqual(state['power_action'], 'hibernate')
+
 
 if __name__ == '__main__':
     unittest.main()

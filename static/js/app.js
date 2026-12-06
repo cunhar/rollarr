@@ -9,6 +9,17 @@ const REFRESH_MS = 10000;
 
 let shutdownConfirmTimer = null;
 let isConfirmingShutdown = false;
+let currentPowerAction = 'shutdown';
+
+const POWER_ACTION_META = {
+    shutdown: { label: 'Shutdown', lower: 'shutdown', gerund: 'Shutting down...' },
+    hibernate: { label: 'Hibernate', lower: 'hibernate', gerund: 'Hibernating...' },
+    sleep: { label: 'Sleep', lower: 'sleep', gerund: 'Sleeping...' },
+};
+
+function getPowerActionMeta(action) {
+    return POWER_ACTION_META[action] || POWER_ACTION_META.shutdown;
+}
 
 function el(id) { return document.getElementById(id); }
 function setText(id, val) { const e = el(id); if (e) e.textContent = val; }
@@ -217,6 +228,7 @@ function formatShutdownWatcher(s) {
     const idleStreak = s.idle_streak || 0;
     const pollInterval = s.poll_interval || 1200;
     const pollMins = Math.max(1, Math.round(pollInterval / 60));
+    const meta = getPowerActionMeta(s.power_action || currentPowerAction);
 
     let label = `${idleStreak} of ${idleNeeded} idle polls`;
     let detail = '';
@@ -230,16 +242,16 @@ function formatShutdownWatcher(s) {
     if (s.stream_count > 0) {
         const streamStr = s.stream_count === 1 ? '1 active stream' : `${s.stream_count} active streams`;
         label = `0 of ${idleNeeded} idle polls (Paused)`;
-        detail = `Shutdown paused — ${streamStr}`;
+        detail = `${meta.label} paused — ${streamStr}`;
     } else if (s.nzbget_active) {
         label = `0 of ${idleNeeded} idle polls (Paused)`;
-        detail = `Shutdown paused — ${s.nzbget_detail || 'Usenet download active'}`;
+        detail = `${meta.label} paused — ${s.nzbget_detail || 'Usenet download active'}`;
     } else if (s.plex_activity_active) {
         label = `0 of ${idleNeeded} idle polls (Paused)`;
-        detail = `Shutdown paused — ${s.plex_activity_detail || 'Media server background task running'}`;
+        detail = `${meta.label} paused — ${s.plex_activity_detail || 'Media server background task running'}`;
     } else if (idleStreak >= idleNeeded) {
         label = `${idleNeeded} of ${idleNeeded} idle polls`;
-        detail = `Shutdown threshold reached — SSH command executed.`;
+        detail = `${meta.label} threshold reached — SSH command executed.`;
     } else {
         const pollsLeft = Math.max(0, idleNeeded - idleStreak);
         const minsLeft = pollsLeft * pollMins;
@@ -254,7 +266,7 @@ function formatShutdownWatcher(s) {
 
         const pollWord = pollsLeft === 1 ? '1 poll left' : `${pollsLeft} polls left`;
         const nextPart = nextCheckTime ? ` • Next check: ${nextCheckTime}` : '';
-        detail = `Est. shutdown in ~${timeStr} (${pollWord} @ ${pollMins}m)${nextPart}`;
+        detail = `Est. ${meta.lower} in ~${timeStr} (${pollWord} @ ${pollMins}m)${nextPart}`;
     }
 
     return { label, detail };
@@ -262,9 +274,14 @@ function formatShutdownWatcher(s) {
 
 function updateShutdownWatcher(s) {
     if (!s) return;
+    if (s.power_action) currentPowerAction = s.power_action;
     const formatted = formatShutdownWatcher(s);
     setText('pw-streak-label', formatted.label);
     setText('pw-shutdown-detail', formatted.detail);
+    const btn = el('btn-shutdown-now');
+    if (btn && !isConfirmingShutdown && !btn.disabled) {
+        btn.textContent = `${getPowerActionMeta(currentPowerAction).label} Now`;
+    }
 
     const bar = el('pw-bar');
     if (bar) {
@@ -1645,7 +1662,7 @@ window.runPoller = runPoller;
 function resetShutdownBtn() {
     const btn = el('btn-shutdown-now');
     if (!btn) return;
-    btn.textContent = 'Shutdown Now';
+    btn.textContent = `${getPowerActionMeta(currentPowerAction).label} Now`;
     btn.style.background = '';
     btn.style.borderColor = '';
     btn.style.color = '';
@@ -1660,10 +1677,11 @@ function resetShutdownBtn() {
 function triggerShutdownNow() {
     const btn = el('btn-shutdown-now');
     if (!btn) return;
+    const meta = getPowerActionMeta(currentPowerAction);
 
     if (!isConfirmingShutdown) {
         isConfirmingShutdown = true;
-        btn.textContent = 'Confirm Shutdown?';
+        btn.textContent = `Confirm ${meta.label}?`;
         btn.style.background = 'var(--red-dim)';
         btn.style.borderColor = 'var(--red)';
         btn.style.color = 'var(--red)';
@@ -1677,22 +1695,22 @@ function triggerShutdownNow() {
 
     resetShutdownBtn();
     btn.disabled = true;
-    btn.textContent = 'Shutting down...';
+    btn.textContent = meta.gerund;
 
     Api.triggerShutdownNow()
         .then(({ ok, data }) => {
             if (ok && data.status === 'success') {
-                showToast(data.message || 'Shutdown command sent to host', 'warn');
+                showToast(data.message || `${meta.label} command sent to host`, 'warn');
             } else {
-                showToast('Shutdown failed: ' + (data.message || 'Unknown error'), 'err');
+                showToast(`${meta.label} failed: ` + (data.message || 'Unknown error'), 'err');
             }
             setTimeout(pollAll, 1000);
         })
-        .catch(err => showToast('Shutdown request error: ' + err, 'err'))
+        .catch(err => showToast(`${meta.label} request error: ` + err, 'err'))
         .finally(() => {
             if (btn) {
                 btn.disabled = false;
-                btn.textContent = 'Shutdown Now';
+                btn.textContent = `${meta.label} Now`;
             }
         });
 }
@@ -1735,6 +1753,7 @@ function saveConfiguration() {
         PLEX_POLL_INTERVAL: parseInt(el('cfg-PLEX_POLL_INTERVAL').value) || 1200,
         PLEX_IDLE_POLLS: parseInt(el('cfg-PLEX_IDLE_POLLS').value) || 3,
         PLEX_SHUTDOWN_MODE: el('cfg-PLEX_SHUTDOWN_MODE') ? el('cfg-PLEX_SHUTDOWN_MODE').value : 'dry_run',
+        PLEX_POWER_ACTION: el('cfg-PLEX_POWER_ACTION') ? el('cfg-PLEX_POWER_ACTION').value : 'shutdown',
         SSH_HOST: el('cfg-SSH_HOST').value,
         SSH_PORT: parseInt(el('cfg-SSH_PORT').value) || 22,
         SSH_USER: el('cfg-SSH_USER').value,

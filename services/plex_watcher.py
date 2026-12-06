@@ -40,6 +40,7 @@ watcher_state = {
     'next_check':            None,                # ISO timestamp string
     'last_action':           None,                # description of last significant action
     'shutdown_fired':        False,
+    'power_action':          'shutdown',
 }
 
 _state_lock = threading.Lock()
@@ -65,6 +66,22 @@ def _update_state(**kwargs):
         watcher_state.update(kwargs)
 
 
+_POWER_ACTIONS = {
+    'shutdown': {
+        'label': 'Shutdown',
+        'cmds': ('shutdown -h now', 'poweroff'),
+    },
+    'hibernate': {
+        'label': 'Hibernate',
+        'cmds': ('systemctl hibernate', 'pm-hibernate'),
+    },
+    'sleep': {
+        'label': 'Sleep',
+        'cmds': ('systemctl suspend', 'pm-suspend'),
+    },
+}
+
+
 def _get_shutdown_mode() -> str:
     mode = get_config('PLEX_SHUTDOWN_MODE')
     if mode in ['disabled', 'dry_run', 'enabled']:
@@ -73,6 +90,19 @@ def _get_shutdown_mode() -> str:
     if dry_run is False or str(dry_run).lower() == 'false':
         return 'enabled'
     return 'dry_run'
+
+
+def _get_power_action() -> str:
+    action = str(get_config('PLEX_POWER_ACTION') or 'shutdown').strip().lower()
+    return action if action in _POWER_ACTIONS else 'shutdown'
+
+
+def _build_power_command(action: str, ssh_password: str) -> str:
+    """Build the remote sudo command for the configured power action."""
+    primary, fallback = _POWER_ACTIONS.get(action, _POWER_ACTIONS['shutdown'])['cmds']
+    if ssh_password:
+        return f'echo "{ssh_password}" | sudo -S {primary} || echo "{ssh_password}" | sudo -S {fallback}'
+    return f'sudo {primary} || sudo {fallback}'
 
 
 def get_state(refresh_live: bool = True):
@@ -86,6 +116,7 @@ def get_state(refresh_live: bool = True):
     jf_url, jf_key = get_jellyfin_credentials()
     has_media_server = bool((plex_url and plex_token) or (jf_url and jf_key))
     shutdown_mode = _get_shutdown_mode()
+    power_action = _get_power_action()
     dry_run = (shutdown_mode == 'dry_run')
     enabled = bool(has_media_server and shutdown_mode != 'disabled')
     idle_needed = int(get_config('PLEX_IDLE_POLLS', 3))
@@ -94,6 +125,7 @@ def get_state(refresh_live: bool = True):
     _update_state(
         enabled=enabled,
         shutdown_mode=shutdown_mode,
+        power_action=power_action,
         dry_run=dry_run,
         plex_url=plex_url or 'Not configured',
         jellyfin_url=jf_url or 'Not configured',
@@ -492,36 +524,35 @@ def _find_ssh_key(configured_path: str) -> str | None:
 
 
 def _ssh_shutdown(force: bool = False) -> tuple[bool, str]:
-    """SSH into SSH_HOST and issue a Linux shutdown command."""
+    """SSH into SSH_HOST and issue the configured Linux power-save command."""
     ssh_host = get_config('SSH_HOST', '')
     ssh_port = int(get_config('SSH_PORT', 22))
     ssh_user = get_config('SSH_USER', '')
     ssh_password = get_config('SSH_PASSWORD', '')
     ssh_key_path = get_config('SSH_KEY_PATH', '/root/.ssh/id_rsa')
     shutdown_mode = _get_shutdown_mode()
-    
+    power_action = _get_power_action()
+    action_label = _POWER_ACTIONS[power_action]['label']
+    action_lower = action_label.lower()
+
     if shutdown_mode == 'disabled' and not force:
-        msg = "Host shutdown watcher is disabled in configuration."
+        msg = "Host power saver watcher is disabled in configuration."
         logger.info(f"[PlexWatcher] {msg}")
         return False, msg
 
     dry_run = (shutdown_mode == 'dry_run')
     resolved_key_path = _find_ssh_key(ssh_key_path)
-
-    if ssh_password:
-        cmd = f'echo "{ssh_password}" | sudo -S shutdown -h now || sudo poweroff'
-    else:
-        cmd = 'sudo shutdown -h now || sudo poweroff'
+    cmd = _build_power_command(power_action, ssh_password)
 
     if dry_run and not force:
         msg = f"[DRY-RUN] Would SSH {ssh_user}@{ssh_host}:{ssh_port} and run: {cmd}"
         logger.warning(f"[PlexWatcher] {msg}")
-        _update_state(last_action=f"[DRY-RUN] Shutdown simulated at {_now()}")
-        _activity_log('warn', '[DRY-RUN] Idle shutdown threshold reached — simulated SSH shutdown')
+        _update_state(last_action=f"[DRY-RUN] {action_label} simulated at {_now()}")
+        _activity_log('warn', f'[DRY-RUN] Idle {action_lower} threshold reached — simulated SSH {action_lower}')
         return True, msg
 
     if not ssh_host or not ssh_user:
-        msg = f"Shutdown failed: SSH_HOST ('{ssh_host}') or SSH_USER ('{ssh_user}') missing"
+        msg = f"{action_label} failed: SSH_HOST ('{ssh_host}') or SSH_USER ('{ssh_user}') missing"
         logger.error(f"[PlexWatcher] {msg}")
         _update_state(last_action=msg)
         _activity_log('error', msg)
@@ -549,21 +580,21 @@ def _ssh_shutdown(force: bool = False) -> tuple[bool, str]:
         if exit_status != 0:
             err_msg = f"SSH command failed (code {exit_status}): {err or out or 'Unknown error'}"
             logger.error(f"[PlexWatcher] {err_msg}")
-            _update_state(last_action=f"Shutdown FAILED at {_now()}: {err_msg}")
-            _activity_log('error', f"SSH shutdown command failed: {err_msg}")
+            _update_state(last_action=f"{action_label} FAILED at {_now()}: {err_msg}")
+            _activity_log('error', f"SSH {action_lower} command failed: {err_msg}")
             return False, err_msg
 
-        msg = f"SSH shutdown command sent to {ssh_host}."
+        msg = f"SSH {action_lower} command sent to {ssh_host}."
         logger.info(f"[PlexWatcher] {msg}")
-        _update_state(last_action=f"Shutdown triggered at {_now()} — {msg}")
-        _activity_log('warn', f"Host shutdown executed via SSH ({ssh_host})")
+        _update_state(last_action=f"{action_label} triggered at {_now()} — {msg}")
+        _activity_log('warn', f"Host {action_lower} executed via SSH ({ssh_host})")
         return True, msg
 
     except Exception as exc:
         err_msg = f"SSH connection failed: {exc}"
         logger.error(f"[PlexWatcher] {err_msg}")
-        _update_state(last_action=f"Shutdown FAILED at {_now()}: {err_msg}")
-        _activity_log('error', f"Shutdown SSH connection error: {exc}")
+        _update_state(last_action=f"{action_label} FAILED at {_now()}: {err_msg}")
+        _activity_log('error', f"{action_label} SSH connection error: {exc}")
         return False, err_msg
 
 
@@ -578,10 +609,12 @@ def _watcher_loop():
     while True:
         try:
             shutdown_mode = _get_shutdown_mode()
+            power_action = _get_power_action()
             if shutdown_mode == 'disabled':
                 _update_state(
                     enabled=False,
                     shutdown_mode='disabled',
+                    power_action=power_action,
                     status='disabled',
                     stream_count=0,
                     active_streams=[],
@@ -648,7 +681,7 @@ def _watcher_loop():
                               last_action=f"{now_ts} — System idle (idle streak {idle_streak}/{idle_needed})")
 
                 if idle_streak >= idle_needed:
-                    logger.warning(f"[PlexWatcher] Idle threshold reached ({idle_streak} polls). Triggering shutdown.")
+                    logger.warning(f"[PlexWatcher] Idle threshold reached ({idle_streak} polls). Triggering {power_action}.")
                     _update_state(shutdown_fired=True)
                     _ssh_shutdown()
                     idle_streak = 0

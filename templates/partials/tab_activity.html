@@ -115,8 +115,9 @@
                     </div>
                     <div class="svc-row-right">
                         {% if plex_status.enabled %}
+                        {% set action_label = {'shutdown': 'Shutdown', 'hibernate': 'Hibernate', 'sleep': 'Sleep'}.get(plex_status.power_action or 'shutdown', 'Shutdown') %}
                         <span class="idle-count" id="pw-streak-label">{{ streak }} of {{ needed }} polls</span>
-                        <button class="btn-clear btn-sm" id="btn-shutdown-now" onclick="triggerShutdownNow()">Shutdown Now</button>
+                        <button class="btn-clear btn-sm" id="btn-shutdown-now" onclick="triggerShutdownNow()">{{ action_label }} Now</button>
                         {% endif %}
                     </div>
                 </div>

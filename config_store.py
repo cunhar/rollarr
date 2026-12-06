@@ -78,6 +78,7 @@ DEFAULT_CONFIG = {
     'PLEX_POLL_INTERVAL': 1200,
     'PLEX_IDLE_POLLS': 3,
     'PLEX_SHUTDOWN_MODE': 'dry_run',
+    'PLEX_POWER_ACTION': 'shutdown',
     'ROLLING_WINDOW': 3,
     'DELETE_WATCHED_EPISODES': True,
     'SSH_HOST': '172.17.0.1',

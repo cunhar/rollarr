@@ -278,13 +278,23 @@
                 <span class="section-title" style="margin-bottom:0;">⚡ Power Saver & Host Shutdown (SSH)</span>
             </summary>
             <div class="config-card-body">
-                <div class="form-group" style="margin-bottom:16px;">
-                    <label class="form-label">Shutdown Mode</label>
-                    <select class="form-input" id="cfg-PLEX_SHUTDOWN_MODE">
-                        <option value="disabled" {{ 'selected' if cfg.PLEX_SHUTDOWN_MODE == 'disabled' else '' }}>Disabled — do not poll host or execute shutdown</option>
-                        <option value="dry_run" {{ 'selected' if cfg.PLEX_SHUTDOWN_MODE in ['dry_run', True] or not cfg.PLEX_SHUTDOWN_MODE else '' }}>Dry Run — log shutdown triggers without turning off host (Safe Mode)</option>
-                        <option value="enabled" {{ 'selected' if cfg.PLEX_SHUTDOWN_MODE in ['enabled', False] else '' }}>Enabled — perform real host shutdown via SSH when idle threshold reached</option>
-                    </select>
+                <div class="form-grid" style="margin-bottom:16px;">
+                    <div class="form-group">
+                        <label class="form-label">Power Saver Mode</label>
+                        <select class="form-input" id="cfg-PLEX_SHUTDOWN_MODE">
+                            <option value="disabled" {{ 'selected' if cfg.PLEX_SHUTDOWN_MODE == 'disabled' else '' }}>Disabled — do not poll host or execute power action</option>
+                            <option value="dry_run" {{ 'selected' if cfg.PLEX_SHUTDOWN_MODE in ['dry_run', True] or not cfg.PLEX_SHUTDOWN_MODE else '' }}>Dry Run — log triggers without turning off host (Safe Mode)</option>
+                            <option value="enabled" {{ 'selected' if cfg.PLEX_SHUTDOWN_MODE in ['enabled', False] else '' }}>Enabled — perform real host power action via SSH when idle</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Power Action</label>
+                        <select class="form-input" id="cfg-PLEX_POWER_ACTION">
+                            <option value="shutdown" {{ 'selected' if cfg.PLEX_POWER_ACTION == 'shutdown' or not cfg.PLEX_POWER_ACTION else '' }}>Shutdown — power off host completely (shutdown -h now)</option>
+                            <option value="hibernate" {{ 'selected' if cfg.PLEX_POWER_ACTION == 'hibernate' else '' }}>Hibernate — save RAM to disk and power off (systemctl hibernate)</option>
+                            <option value="sleep" {{ 'selected' if cfg.PLEX_POWER_ACTION == 'sleep' else '' }}>Sleep — suspend host to RAM (systemctl suspend)</option>
+                        </select>
+                    </div>
                 </div>
 
                 <p style="font-size:11px; font-family:var(--mono); color:var(--accent); margin-bottom:8px; text-transform:uppercase; letter-spacing:0.5px;">Idle Detection Thresholds</p>
