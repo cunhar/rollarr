@@ -439,6 +439,14 @@ def _get_episode_airdate(show: dict[str, Any], season: int, episode: int) -> str
     return None
 
 
+def _get_show_alt_titles(show: dict[str, Any]) -> list[str]:
+    """Fetch cached TVMaze AKA/international titles for a show (e.g. 'Respira' -> ['Breathless', ...])."""
+    tvmaze_id = show.get('tvmaze_id')
+    if not tvmaze_id or int(tvmaze_id) <= 0:
+        return []
+    return metadata.get_show_akas(int(tvmaze_id))
+
+
 def queue_episode(
     show: dict[str, Any],
     season: int,
@@ -457,6 +465,7 @@ def queue_episode(
             return False, f"{show_title} {tag} already queued"
 
     ep_airdate = airdate or _get_episode_airdate(show, season, episode)
+    alt_titles = _get_show_alt_titles(show)
     candidates = nzbgeek.search_episode(
         show_title=show_title,
         season=season,
@@ -464,6 +473,7 @@ def queue_episode(
         tvdb_id=show.get('tvdb_id'),
         imdb_id=show.get('imdb_id'),
         airdate=ep_airdate,
+        alt_titles=alt_titles,
     )
     if not candidates:
         return False, f"No NZBgeek results for {show_title} {tag}"
@@ -472,7 +482,13 @@ def queue_episode(
     ranked = release_selector.select_releases(
         candidates=candidates,
         media_type='episode',
-        expected={'title': show_title, 'season': season, 'episode': episode, 'airdate': ep_airdate},
+        expected={
+            'title': show_title,
+            'alt_titles': alt_titles,
+            'season': season,
+            'episode': episode,
+            'airdate': ep_airdate,
+        },
         blocklisted_guids=blocked,
         allow_season_packs=True,
     )
@@ -1179,6 +1195,7 @@ def search_releases_for_episode(show_id: int, season: int, episode: int) -> dict
     if not show:
         return {'status': 'error', 'message': 'Show not found', 'releases': []}
     ep_airdate = _get_episode_airdate(show, season, episode)
+    alt_titles = _get_show_alt_titles(show)
     candidates = nzbgeek.search_episode(
         show_title=show['title'],
         season=season,
@@ -1187,12 +1204,19 @@ def search_releases_for_episode(show_id: int, season: int, episode: int) -> dict
         imdb_id=show.get('imdb_id'),
         airdate=ep_airdate,
         include_season_packs=True,
+        alt_titles=alt_titles,
     )
     blocked = db.get_blocklisted_guids()
     ranked = release_selector.select_releases(
         candidates=candidates,
         media_type='episode',
-        expected={'title': show['title'], 'season': season, 'episode': episode, 'airdate': ep_airdate},
+        expected={
+            'title': show['title'],
+            'alt_titles': alt_titles,
+            'season': season,
+            'episode': episode,
+            'airdate': ep_airdate,
+        },
         blocklisted_guids=set(),  # show even blocklisted ones with a flag in manual picker
         allow_season_packs=True,
     )
@@ -1547,6 +1571,7 @@ def _try_upgrade_episode(show: dict[str, Any], season: int, episode: int, cur_re
     if db.has_active_download('episode', show_title, season, episode):
         return False, ''
     ep_airdate = _get_episode_airdate(show, season, episode)
+    alt_titles = _get_show_alt_titles(show)
     candidates = nzbgeek.search_episode(
         show_title=show_title,
         season=season,
@@ -1554,6 +1579,7 @@ def _try_upgrade_episode(show: dict[str, Any], season: int, episode: int, cur_re
         tvdb_id=show.get('tvdb_id'),
         imdb_id=show.get('imdb_id'),
         airdate=ep_airdate,
+        alt_titles=alt_titles,
     )
     if not candidates:
         return False, ''
@@ -1561,7 +1587,13 @@ def _try_upgrade_episode(show: dict[str, Any], season: int, episode: int, cur_re
     ranked = release_selector.select_releases(
         candidates=candidates,
         media_type='episode',
-        expected={'title': show_title, 'season': season, 'episode': episode, 'airdate': ep_airdate},
+        expected={
+            'title': show_title,
+            'alt_titles': alt_titles,
+            'season': season,
+            'episode': episode,
+            'airdate': ep_airdate,
+        },
         blocklisted_guids=blocked,
     )
     upgrades = [

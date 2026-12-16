@@ -130,6 +130,63 @@ class TestReleaseSelector(unittest.TestCase):
         r_pack = select_releases(candidates, 'episode', {'title': 'Severance', 'season': 1, 'episode': 1}, max_size_gb=8, allow_season_packs=True)
         self.assertEqual([r['guid'] for r in r_pack], ['pack_s01'])
 
+    def test_foreign_series_aka_id_matched_and_accented_titles(self):
+        # 1. ID-matched foreign show (Respira -> Breathless) accepted without title_mismatch
+        c_id = [
+            {
+                'title': 'Breathless.2024.S01E01.1080p.NF.WEB-DL.DDP5.1.H.264-GRP',
+                'guid': 'respira_id',
+                'nzb_url': 'u',
+                'size_bytes': 2 * 1024**3,
+                'matched_by_id': True,
+            },
+            {
+                'title': 'Breathless.2024.S01E02.1080p.NF.WEB-DL.DDP5.1.H.264-GRP',
+                'guid': 'respira_wrong_ep',
+                'nzb_url': 'u',
+                'size_bytes': 2 * 1024**3,
+                'matched_by_id': True,
+            },
+        ]
+        r_id = select_releases(
+            c_id, 'episode',
+            {'title': 'Respira', 'season': 1, 'episode': 1},
+            preferred_resolution='1080p', max_size_gb=8,
+        )
+        self.assertEqual([r['guid'] for r in r_id], ['respira_id'])
+
+        # 2. Text-matched foreign show accepted via expected alt_titles (TVMaze AKAs)
+        c_aka = [
+            {
+                'title': 'Breathless.2024.S01E01.1080p.NF.WEB-DL.DDP5.1.H.264-GRP',
+                'guid': 'respira_aka',
+                'nzb_url': 'u',
+                'size_bytes': 2 * 1024**3,
+            },
+        ]
+        r_aka = select_releases(
+            c_aka, 'episode',
+            {'title': 'Respira', 'alt_titles': ['Breathless', 'Breathe'], 'season': 1, 'episode': 1},
+            preferred_resolution='1080p', max_size_gb=8,
+        )
+        self.assertEqual([r['guid'] for r in r_aka], ['respira_aka'])
+
+        # 3. Accented Spanish show title matches ASCII scene release title
+        c_acc = [
+            {
+                'title': 'Iosi.El.Espia.Arrepentido.S01E01.1080p.AMZN.WEB-DL.DDP5.1-GRP',
+                'guid': 'acc_ok',
+                'nzb_url': 'u',
+                'size_bytes': 2 * 1024**3,
+            },
+        ]
+        r_acc = select_releases(
+            c_acc, 'episode',
+            {'title': 'Iosi, el espía arrepentido', 'season': 1, 'episode': 1},
+            preferred_resolution='1080p', max_size_gb=8,
+        )
+        self.assertEqual([r['guid'] for r in r_acc], ['acc_ok'])
+
 
 if __name__ == '__main__':
     unittest.main()

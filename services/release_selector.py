@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 import math
 import logging
+import unicodedata
 from typing import Any
 
 from config_store import get_config
@@ -170,7 +171,8 @@ def parse_release(title: str) -> dict[str, Any]:
 
 
 def _normalize_title_tokens(text: str) -> list[str]:
-    raw_tokens = re.findall(r'[a-z0-9]+', (text or '').lower().replace('&', ' and '))
+    folded = unicodedata.normalize('NFKD', text or '').encode('ascii', 'ignore').decode('ascii')
+    raw_tokens = re.findall(r'[a-z0-9]+', folded.lower().replace('&', ' and '))
     return [_NUMBER_WORD_MAP.get(tok, tok) for tok in raw_tokens]
 
 
@@ -255,8 +257,10 @@ def is_junk_release(
             return True, f"wrong_airdate ({parsed['airdate']} != {exp_ad})"
         if parsed['season'] is None and parsed['episode'] is None and not parsed.get('airdate'):
             return True, 'missing_episode_or_date'
-        if not _title_matches(rel_title, exp_title):
-            return True, 'title_mismatch'
+        if not (candidate.get('matched_by_id') or candidate.get('matched_by_imdb')):
+            titles_to_check = [t for t in ([exp_title] + list(expected.get('alt_titles') or [])) if t]
+            if titles_to_check and not any(_title_matches(rel_title, t) for t in titles_to_check):
+                return True, 'title_mismatch'
     else:
         # Movie checks
         if parsed['season'] is not None or parsed['is_season_pack'] or parsed.get('airdate'):
@@ -372,6 +376,7 @@ def select_releases(
 
     blocked = blocklisted_guids or set()
     accepted = []
+    rejection_counts: dict[str, int] = {}
 
     for cand in candidates:
         parsed = parse_release(cand.get('title', ''))
@@ -382,6 +387,7 @@ def select_releases(
             allow_season_packs=allow_season_packs,
         )
         if junk:
+            rejection_counts[reason] = rejection_counts.get(reason, 0) + 1
             logger.debug(f"[ReleaseSelector] Rejected '{cand.get('title')}' ({reason})")
             continue
         sc = score_release(cand, parsed, pref_res, pref_aud)
@@ -390,6 +396,13 @@ def select_releases(
             'parsed': parsed,
             'score': sc,
         })
+
+    if candidates and not accepted:
+        summary = ', '.join(f"{r}={c}" for r, c in sorted(rejection_counts.items(), key=lambda kv: -kv[1]))
+        logger.info(
+            f"[ReleaseSelector] All {len(candidates)} candidate(s) rejected for "
+            f"'{expected.get('title') or ''}': {summary}"
+        )
 
     accepted.sort(key=lambda r: (r['score'], r.get('grabs', 0)), reverse=True)
     return accepted

@@ -24,9 +24,11 @@ TVMAZE_BASE = 'https://api.tvmaze.com'
 TMDB_BASE = 'https://api.themoviedb.org/3'
 TMDB_IMG_BASE = 'https://image.tmdb.org/t/p/w300'
 
-# Simple in-memory TTL cache for TVMaze episode lists (30 min)
+# Simple in-memory TTL caches for TVMaze episode lists & AKAs (30 min)
 _episode_cache: dict[int, tuple[float, list[dict[str, Any]]]] = {}
+_aka_cache: dict[int, tuple[float, list[str]]] = {}
 _CACHE_TTL = 1800
+_ENGLISH_COUNTRY_CODES = {'US', 'GB', 'CA', 'AU', 'IE', 'NZ'}
 
 
 # ── TVMaze (TV Shows) ────────────────────────────────────────────────────────
@@ -165,6 +167,47 @@ def get_show_episodes(tvmaze_id: int, force_refresh: bool = False) -> list[dict[
         return episodes
     except Exception as exc:
         logger.warning(f"[Metadata] TVMaze episode list failed (id={tvmaze_id}): {exc}")
+        return cached[1] if cached else []
+
+
+def get_show_akas(tvmaze_id: int, force_refresh: bool = False) -> list[str]:
+    """
+    Fetch alternate titles (AKAs) for a TVMaze show ID.
+    Prioritizes international (country=None) and English-region AKAs first.
+    """
+    if not tvmaze_id or int(tvmaze_id) <= 0:
+        return []
+    tid = int(tvmaze_id)
+    now_ts = time.time()
+    cached = _aka_cache.get(tid)
+    if cached and not force_refresh and (now_ts - cached[0]) < _CACHE_TTL:
+        return cached[1]
+
+    try:
+        resp = requests.get(f"{TVMAZE_BASE}/shows/{tid}/akas", timeout=10)
+        resp.raise_for_status()
+        intl_or_en: list[str] = []
+        other: list[str] = []
+        seen: set[str] = set()
+        for entry in (resp.json() or []):
+            name = (entry.get('name') or '').strip()
+            if not name:
+                continue
+            key = name.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            country = entry.get('country')
+            code = (country.get('code') or '').upper() if isinstance(country, dict) else ''
+            if country is None or code in _ENGLISH_COUNTRY_CODES:
+                intl_or_en.append(name)
+            else:
+                other.append(name)
+        akas = intl_or_en + other
+        _aka_cache[tid] = (now_ts, akas)
+        return akas
+    except Exception as exc:
+        logger.debug(f"[Metadata] TVMaze AKAs lookup failed (id={tid}): {exc}")
         return cached[1] if cached else []
 
 

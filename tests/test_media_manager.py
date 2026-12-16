@@ -321,6 +321,81 @@ class TestMediaManagerAndDb(unittest.TestCase):
         self.assertEqual(len(db.list_shows()), 1)
         self.assertEqual(db.list_shows()[0]['title'], 'Severance')
 
+    def test_nzbgeek_episode_search_imdb_and_aka_fallbacks(self):
+        from integrations import metadata, nzbgeek
+
+        calls = []
+
+        def fake_query(params):
+            calls.append(dict(params))
+            # Simulate TVDB miss, IMDb miss, primary title miss, AKA 'Breathless' hit
+            if params.get('t') == 'tvsearch' and params.get('q') == 'Breathless':
+                return [{
+                    'title': 'Breathless.2024.S01E01.1080p.NF.WEB-DL.DDP5.1.H.264-GRP',
+                    'nzb_url': 'http://nzb/respira1',
+                    'guid': 'guid-respira-1',
+                    'size_bytes': 2 * 1024**3,
+                }]
+            return []
+
+        with patch('integrations.nzbgeek._query', side_effect=fake_query):
+            cands = nzbgeek.search_episode(
+                show_title='Respira',
+                season=1,
+                episode=1,
+                tvdb_id=437173,
+                imdb_id='tt28298539',
+                alt_titles=['Breathless', 'Breathe'],
+            )
+
+        self.assertEqual(len(cands), 1)
+        self.assertEqual(cands[0]['guid'], 'guid-respira-1')
+        # Verify fallback order: tvdbid -> imdbid -> Respira -> Breathless
+        self.assertEqual(calls[0].get('tvdbid'), 437173)
+        self.assertEqual(calls[1].get('imdbid'), '28298539')
+        self.assertEqual(calls[2].get('q'), 'Respira')
+        self.assertEqual(calls[3].get('q'), 'Breathless')
+
+        # Also verify TVDB/IMDb hits are tagged matched_by_id=True
+        def fake_id_hit(params):
+            if params.get('imdbid') == '28298539':
+                return [{
+                    'title': 'Breathless.2024.S01E01.1080p.NF.WEB-DL-GRP',
+                    'nzb_url': 'http://nzb/respira_imdb',
+                    'guid': 'guid-respira-imdb',
+                    'size_bytes': 2 * 1024**3,
+                }]
+            return []
+
+        with patch('integrations.nzbgeek._query', side_effect=fake_id_hit):
+            id_cands = nzbgeek.search_episode(
+                show_title='Respira',
+                season=1,
+                episode=1,
+                tvdb_id=437173,
+                imdb_id='tt28298539',
+                alt_titles=['Breathless'],
+            )
+        self.assertEqual(len(id_cands), 1)
+        self.assertTrue(id_cands[0].get('matched_by_id'))
+
+        # Verify metadata.get_show_akas prioritizes international/English AKAs first
+        class FakeResp:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return [
+                    {'name': 'Atemlos', 'country': {'code': 'DE'}},
+                    {'name': 'Breathless', 'country': None},
+                    {'name': 'Breathe', 'country': {'code': 'US'}},
+                ]
+
+        metadata._aka_cache.clear()
+        with patch('integrations.metadata.requests.get', return_value=FakeResp()):
+            akas = metadata.get_show_akas(72154)
+        self.assertEqual(akas, ['Breathless', 'Breathe', 'Atemlos'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -123,47 +123,72 @@ def search_episode(
     imdb_id: str | None = None,
     airdate: str | None = None,
     include_season_packs: bool = False,
+    alt_titles: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """
     Search NZBgeek for a specific TV episode.
     Supports Standard (SxxExx), Sonarr Daily/Date-based (YYYY.MM.DD / season=YYYY&ep=MM/DD),
-    and optional Season Pack fallback queries.
+    AKA/international title fallbacks, and optional Season Pack fallback queries.
     """
     results: list[dict[str, Any]] = []
     seen_guids: set[str] = set()
 
-    def _add_unique(items: list[dict[str, Any]]):
+    def _add_unique(items: list[dict[str, Any]], matched_by_id: bool = False):
         for it in items:
             g = it.get('guid') or it.get('nzb_url') or it.get('title')
             if g and g not in seen_guids:
                 seen_guids.add(g)
+                if matched_by_id:
+                    it['matched_by_id'] = True
                 results.append(it)
 
     clean_imdb = re.sub(r'^tt', '', str(imdb_id or '')).strip()
     has_imdb = clean_imdb.isdigit()
 
-    # 1. Standard SxxExx Newznab tvsearch (prefer exact TVDB ID, else IMDb ID, then title tvsearch)
+    # Build deduplicated list of alternate titles (up to 3) distinct from show_title
+    primary_low = (show_title or '').strip().lower()
+    search_alts: list[str] = []
+    seen_alts = {primary_low}
+    for alt in (alt_titles or []):
+        a = (alt or '').strip()
+        if a and a.lower() not in seen_alts:
+            seen_alts.add(a.lower())
+            search_alts.append(a)
+            if len(search_alts) >= 3:
+                break
+
+    # 1. Standard SxxExx Newznab tvsearch (TVDB ID -> IMDb ID -> primary title -> AKA titles)
     if tvdb_id:
         _add_unique(_query({
             't': 'tvsearch',
             'tvdbid': int(tvdb_id),
             'season': int(season),
             'ep': int(episode),
-        }))
-    elif has_imdb:
+        }), matched_by_id=True)
+    if not results and has_imdb:
         _add_unique(_query({
             't': 'tvsearch',
             'imdbid': clean_imdb,
             'season': int(season),
             'ep': int(episode),
-        }))
-    if not results:
+        }), matched_by_id=True)
+    if not results and show_title:
         _add_unique(_query({
             't': 'tvsearch',
             'q': show_title,
             'season': int(season),
             'ep': int(episode),
         }))
+    if not results and search_alts:
+        for alt in search_alts:
+            _add_unique(_query({
+                't': 'tvsearch',
+                'q': alt,
+                'season': int(season),
+                'ep': int(episode),
+            }))
+            if results:
+                break
 
     # 2. Sonarr Daily / Airdate Newznab search (season=YYYY, ep=MM/DD and text YYYY MM DD)
     ad_match = re.match(r'^(\d{4})-(\d{2})-(\d{2})$', str(airdate or '').strip())
@@ -176,42 +201,62 @@ def search_episode(
                 'tvdbid': int(tvdb_id),
                 'season': yyyy,
                 'ep': ep_date,
-            }))
-        elif has_imdb:
+            }), matched_by_id=True)
+        if not results and has_imdb:
             _add_unique(_query({
                 't': 'tvsearch',
                 'imdbid': clean_imdb,
                 'season': yyyy,
                 'ep': ep_date,
-            }))
-        if not results:
+            }), matched_by_id=True)
+        if not results and show_title:
             _add_unique(_query({
                 't': 'search',
                 'q': f"{show_title} {yyyy} {mm} {dd}",
             }))
 
-    # 3. Final free-text SxxExx search fallback (only when no tvdb_id/airdate matched)
-    if not results and not tvdb_id:
+    # 3. Free-text SxxExx TV-category search fallback (primary title, then AKA titles)
+    if not results:
         ep_tag = f"S{int(season):02d}E{int(episode):02d}"
-        _add_unique(_query({
-            't': 'search',
-            'q': f"{show_title} {ep_tag}",
-        }))
+        for title_cand in ([show_title] if show_title else []) + search_alts:
+            _add_unique(_query({
+                't': 'search',
+                'cat': '5000',
+                'q': f"{title_cand} {ep_tag}",
+            }))
+            if results:
+                break
 
     # 4. Season pack search (when explicitly requested or when no single-episode release exists)
     if include_season_packs or not results:
+        before_packs = len(results)
         if tvdb_id:
             _add_unique(_query({
                 't': 'tvsearch',
                 'tvdbid': int(tvdb_id),
                 'season': int(season),
-            }))
-        else:
+            }), matched_by_id=True)
+        if len(results) == before_packs and has_imdb:
+            _add_unique(_query({
+                't': 'tvsearch',
+                'imdbid': clean_imdb,
+                'season': int(season),
+            }), matched_by_id=True)
+        if len(results) == before_packs and show_title:
             _add_unique(_query({
                 't': 'tvsearch',
                 'q': show_title,
                 'season': int(season),
             }))
+        if len(results) == before_packs and search_alts:
+            for alt in search_alts:
+                _add_unique(_query({
+                    't': 'tvsearch',
+                    'q': alt,
+                    'season': int(season),
+                }))
+                if len(results) > before_packs:
+                    break
 
     logger.info(
         f"[NZBgeek] Episode search '{show_title}' S{season:02d}E{episode:02d} "
