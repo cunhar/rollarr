@@ -517,6 +517,33 @@ def _jellyfin_refresh_library() -> bool:
         return False
 
 
+def _has_active_plex_sessions() -> bool:
+    """
+    Return True if Plex currently has any active playback session.
+    Deleting a watched episode/movie from Plex while a client is streaming
+    triggers an ItemsDeleted library broadcast that can abort active playback
+    (especially on Plex for Android when the deleted item is in the play queue).
+    """
+    plex_url, plex_token = get_plex_credentials()
+    if not plex_url or not plex_token:
+        return False
+    try:
+        r = requests.get(
+            f"{plex_url}/status/sessions",
+            params={'X-Plex-Token': plex_token},
+            headers={'Accept': 'application/json'},
+            timeout=5,
+        )
+        r.raise_for_status()
+        mc = r.json().get('MediaContainer', {})
+        size = int(mc.get('size', 0) or 0)
+        metadata_list = mc.get('Metadata') or []
+        return size > 0 or len(metadata_list) > 0
+    except Exception as exc:
+        logger.warning(f"[PlexPoller] Failed checking active Plex sessions: {exc}")
+        return False
+
+
 def _plex_delete_item(rating_key):
     """
     Immediately remove an item from the Plex library by its ratingKey.
@@ -733,9 +760,17 @@ def _execute_poll() -> int:
         else:
             any_reachable = True
             scanned_sources.append('Plex')
-            for it in plex_items:
-                it['_source'] = 'plex'
-            items.extend(plex_items)
+            if plex_items and _has_active_plex_sessions():
+                msg = (
+                    f"Plex playback active — deferring cleanup of {len(plex_items)} "
+                    "watched item(s) until streams finish"
+                )
+                logger.info(f"[PlexPoller] {msg}")
+                _activity_log('info', msg)
+            else:
+                for it in plex_items:
+                    it['_source'] = 'plex'
+                items.extend(plex_items)
 
     if jf_configured:
         logger.info("[PlexPoller] Scanning Jellyfin library for all watched items (IsPlayed=true)...")
