@@ -7,6 +7,7 @@ Parses XML search results using Python's stdlib xml.etree.ElementTree.
 from __future__ import annotations
 
 import re
+import time
 import logging
 import xml.etree.ElementTree as ET
 from typing import Any
@@ -17,6 +18,7 @@ from config_store import get_config
 
 # Cloudflare in front of NZBgeek returns 403 for the default python-requests User-Agent.
 _HEADERS = {'User-Agent': 'Rolarr/1.0'}
+_RETRY_DELAYS = (3, 8, 20)  # seconds between retries on HTTP 429/503
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +102,23 @@ def _parse_newznab_xml(xml_text: str) -> list[dict[str, Any]]:
     return items
 
 
+def _get_with_retry(url: str, *, params: dict | None = None, timeout: int = 15) -> requests.Response:
+    """GET with a few backoff retries when NZBgeek/Cloudflare rate-limits us (HTTP 429/503)."""
+    resp = None
+    for attempt in range(len(_RETRY_DELAYS) + 1):
+        resp = requests.get(url, params=params, timeout=timeout, headers=_HEADERS)
+        if resp.status_code not in (429, 503) or attempt == len(_RETRY_DELAYS):
+            return resp
+        try:
+            delay = min(float(resp.headers.get('Retry-After', '')), 30.0)
+        except ValueError:
+            delay = _RETRY_DELAYS[attempt]
+        logger.info(f"[NZBgeek] HTTP {resp.status_code} rate-limited, retrying in {delay:.0f}s "
+                    f"({attempt + 1}/{len(_RETRY_DELAYS)})")
+        time.sleep(delay)
+    return resp
+
+
 def _query(params: dict[str, Any]) -> list[dict[str, Any]]:
     url = get_nzbgeek_url()
     api_key = get_nzbgeek_api_key()
@@ -110,7 +129,7 @@ def _query(params: dict[str, Any]) -> list[dict[str, Any]]:
     endpoint = f"{url}/api" if not url.endswith('/api') else url
     full_params = {'apikey': api_key, 'limit': 100, **params}
     try:
-        resp = requests.get(endpoint, params=full_params, timeout=15, headers=_HEADERS)
+        resp = _get_with_retry(endpoint, params=full_params, timeout=15)
         resp.raise_for_status()
         return _parse_newznab_xml(resp.text)
     except Exception as exc:
@@ -322,6 +341,6 @@ def search_movie(
 
 def download_nzb_bytes(nzb_url: str) -> bytes:
     """Fetch the raw .nzb XML payload from NZBgeek."""
-    resp = requests.get(nzb_url, timeout=20, headers=_HEADERS)
+    resp = _get_with_retry(nzb_url, timeout=20)
     resp.raise_for_status()
     return resp.content
