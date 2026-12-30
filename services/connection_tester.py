@@ -16,7 +16,7 @@ import requests
 
 import config_store
 from integrations.common import get_plex_credentials, get_jellyfin_credentials, get_jellyfin_headers
-from integrations.nzbgeek import get_nzbgeek_url, get_nzbgeek_api_key
+from integrations.nzbgeek import get_nzbgeek_url, get_nzbgeek_api_key, _HEADERS as NZBGEEK_HEADERS
 from integrations.metadata import get_tmdb_api_key
 from services.usenet_downloader import test_nntp_connection
 
@@ -37,7 +37,7 @@ def _test_nzbgeek(data: dict) -> tuple[bool, str]:
         return False, 'NZBgeek URL and API Key are required'
     endpoint = f"{url}/api" if not url.endswith('/api') else url
     try:
-        res = requests.get(endpoint, params={'t': 'caps', 'apikey': key}, timeout=6)
+        res = requests.get(endpoint, params={'t': 'caps', 'apikey': key}, timeout=6, headers=NZBGEEK_HEADERS)
         if res.status_code == 200 and '<caps' in res.text.lower():
             return True, 'NZBgeek connected successfully!'
         if 'error' in res.text.lower():

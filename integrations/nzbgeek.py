@@ -15,6 +15,9 @@ import requests
 
 from config_store import get_config
 
+# Cloudflare in front of NZBgeek returns 403 for the default python-requests User-Agent.
+_HEADERS = {'User-Agent': 'Rolarr/1.0'}
+
 logger = logging.getLogger(__name__)
 
 NEWZNAB_NS = '{http://www.newznab.com/DTD/2010/feeds/attributes/}'
@@ -107,7 +110,7 @@ def _query(params: dict[str, Any]) -> list[dict[str, Any]]:
     endpoint = f"{url}/api" if not url.endswith('/api') else url
     full_params = {'apikey': api_key, 'limit': 100, **params}
     try:
-        resp = requests.get(endpoint, params=full_params, timeout=15)
+        resp = requests.get(endpoint, params=full_params, timeout=15, headers=_HEADERS)
         resp.raise_for_status()
         return _parse_newznab_xml(resp.text)
     except Exception as exc:
@@ -319,6 +322,6 @@ def search_movie(
 
 def download_nzb_bytes(nzb_url: str) -> bytes:
     """Fetch the raw .nzb XML payload from NZBgeek."""
-    resp = requests.get(nzb_url, timeout=20)
+    resp = requests.get(nzb_url, timeout=20, headers=_HEADERS)
     resp.raise_for_status()
     return resp.content
