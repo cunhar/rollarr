@@ -6,7 +6,6 @@ Parses XML search results using Python's stdlib xml.etree.ElementTree.
 """
 from __future__ import annotations
 
-import os
 import re
 import logging
 import xml.etree.ElementTree as ET
@@ -23,15 +22,6 @@ NEWZNAB_NS = '{http://www.newznab.com/DTD/2010/feeds/attributes/}'
 
 def get_nzbgeek_url() -> str:
     return (get_config('NZBGEEK_URL') or 'https://api.nzbgeek.info').rstrip('/')
-
-
-def get_nzbgeek_proxies() -> dict[str, str] | None:
-    """
-    Optional HTTP proxy used only for NZBgeek traffic (NZBGEEK_PROXY env or config).
-    Lets Rolarr reach the indexer outside a VPN whose exit IPs Cloudflare blocks.
-    """
-    proxy = (os.environ.get('NZBGEEK_PROXY') or get_config('NZBGEEK_PROXY') or '').strip()
-    return {'http': proxy, 'https': proxy} if proxy else None
 
 
 def get_nzbgeek_api_key() -> str:
@@ -117,7 +107,7 @@ def _query(params: dict[str, Any]) -> list[dict[str, Any]]:
     endpoint = f"{url}/api" if not url.endswith('/api') else url
     full_params = {'apikey': api_key, 'limit': 100, **params}
     try:
-        resp = requests.get(endpoint, params=full_params, timeout=15, proxies=get_nzbgeek_proxies())
+        resp = requests.get(endpoint, params=full_params, timeout=15)
         resp.raise_for_status()
         return _parse_newznab_xml(resp.text)
     except Exception as exc:
@@ -329,6 +319,6 @@ def search_movie(
 
 def download_nzb_bytes(nzb_url: str) -> bytes:
     """Fetch the raw .nzb XML payload from NZBgeek."""
-    resp = requests.get(nzb_url, timeout=20, proxies=get_nzbgeek_proxies())
+    resp = requests.get(nzb_url, timeout=20)
     resp.raise_for_status()
     return resp.content
