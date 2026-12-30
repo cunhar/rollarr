@@ -19,6 +19,13 @@ from config_store import get_config
 # Cloudflare in front of NZBgeek returns 403 for the default python-requests User-Agent.
 _HEADERS = {'User-Agent': 'Rolarr/1.0'}
 _RETRY_DELAYS = (3, 8, 20)  # seconds between retries on HTTP 429/503
+_MAX_WAIT = 30.0            # Retry-After above this is treated as a long cooldown (no retries)
+_blocked_until = 0.0        # epoch time until which we skip NZBgeek requests entirely
+
+
+def _set_blocked_until(ts: float) -> None:
+    global _blocked_until
+    _blocked_until = ts
 
 logger = logging.getLogger(__name__)
 
@@ -105,14 +112,23 @@ def _parse_newznab_xml(xml_text: str) -> list[dict[str, Any]]:
 def _get_with_retry(url: str, *, params: dict | None = None, timeout: int = 15) -> requests.Response:
     """GET with a few backoff retries when NZBgeek/Cloudflare rate-limits us (HTTP 429/503)."""
     resp = None
+    blocked_for = _blocked_until - time.time()
+    if blocked_for > 0:
+        raise requests.exceptions.HTTPError(f"429 rate-limited by NZBgeek/Cloudflare; skipping requests for another {blocked_for:.0f}s")
     for attempt in range(len(_RETRY_DELAYS) + 1):
         resp = requests.get(url, params=params, timeout=timeout, headers=_HEADERS)
         if resp.status_code not in (429, 503) or attempt == len(_RETRY_DELAYS):
             return resp
         try:
-            delay = min(float(resp.headers.get('Retry-After', '')), 30.0)
+            retry_after = float(resp.headers.get('Retry-After', ''))
         except ValueError:
-            delay = _RETRY_DELAYS[attempt]
+            retry_after = None
+        if retry_after is not None and retry_after > _MAX_WAIT:
+            # Long cooldown: don't stall worker threads or hammer the endpoint; back off until it expires.
+            _set_blocked_until(time.time() + retry_after)
+            logger.warning(f"[NZBgeek] HTTP {resp.status_code} with Retry-After={retry_after:.0f}s; pausing NZBgeek requests")
+            return resp
+        delay = retry_after if retry_after is not None else _RETRY_DELAYS[attempt]
         logger.info(f"[NZBgeek] HTTP {resp.status_code} rate-limited, retrying in {delay:.0f}s "
                     f"({attempt + 1}/{len(_RETRY_DELAYS)})")
         time.sleep(delay)

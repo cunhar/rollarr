@@ -34,3 +34,21 @@ def test_no_retry_on_403():
         nzbgeek._get_with_retry("http://x")
     assert g.call_count == 1
     sleep.assert_not_called()
+
+
+def test_long_retry_after_pauses_requests_without_retrying():
+    import pytest
+    nzbgeek._set_blocked_until(0.0)
+    try:
+        with patch.object(nzbgeek.requests, "get", return_value=_resp(429, {"Retry-After": "1655"})) as g, \
+             patch.object(nzbgeek.time, "sleep") as sleep:
+            r = nzbgeek._get_with_retry("http://x")
+            assert r.status_code == 429
+            assert g.call_count == 1
+            sleep.assert_not_called()
+            # subsequent calls are skipped entirely while the cooldown is active
+            with pytest.raises(nzbgeek.requests.exceptions.HTTPError):
+                nzbgeek._get_with_retry("http://x")
+            assert g.call_count == 1
+    finally:
+        nzbgeek._set_blocked_until(0.0)
