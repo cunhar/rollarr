@@ -57,3 +57,12 @@ def test_execute_poll_processes_cleanup_when_plex_idle():
 
     assert processed == 1
     mock_process.assert_called_once()
+
+
+def test_nzbgeek_proxy_from_env(monkeypatch):
+    from integrations import nzbgeek
+    monkeypatch.setenv('NZBGEEK_PROXY', 'http://nzbproxy:8888')
+    assert nzbgeek.get_nzbgeek_proxies() == {'http': 'http://nzbproxy:8888', 'https': 'http://nzbproxy:8888'}
+    monkeypatch.delenv('NZBGEEK_PROXY')
+    monkeypatch.setattr(nzbgeek, 'get_config', lambda *a, **k: '')
+    assert nzbgeek.get_nzbgeek_proxies() is None
