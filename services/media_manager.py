@@ -687,6 +687,12 @@ def add_show(tvmaze_id: int, auto_queue: bool = False, start_season: int = 1, st
     }
 
 
+def _resolution_rank(fpath: str) -> int:
+    tiers = release_selector.RES_TIERS
+    res = get_video_resolution(fpath)
+    return tiers.index(res) if res in tiers else -1
+
+
 def _scan_show_episode_files_on_disk(show_title: str) -> dict[tuple[int, int], str]:
     """Return a dict mapping (season, episode) -> full file path for on-disk episodes of a show (supports multi-episode SxxExx-Eyy)."""
     found: dict[tuple[int, int], str] = {}
@@ -704,7 +710,11 @@ def _scan_show_episode_files_on_disk(show_title: str) -> dict[tuple[int, int], s
                 e_end = int(m.group(3)) if (m.group(3) and int(m.group(3)) >= e_start and int(m.group(3)) - e_start <= 6) else e_start
                 full = os.path.join(dirpath, fname)
                 for ep_num in range(e_start, e_end + 1):
-                    found[(s_num, ep_num)] = full
+                    key = (s_num, ep_num)
+                    prev = found.get(key)
+                    # Several files for one episode (e.g. leftover scene-named copy): keep the best resolution
+                    if prev is None or _resolution_rank(full) > _resolution_rank(prev):
+                        found[key] = full
     return found
 
 
