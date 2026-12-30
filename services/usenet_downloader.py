@@ -663,6 +663,15 @@ def _move_to_library(job: dict[str, Any], video_path: str, ep_span: tuple[int, i
                 os.remove(os.path.join(dest_dir, existing_fn))
             except OSError:
                 pass
+
+    from services import media_manager
+    if job['media_type'] == 'episode':
+        media_manager.cleanup_lower_res_episode_duplicates(
+            job['title'], season, e_start, e_end, video_path, dest_dir=dest_dir
+        )
+    else:
+        media_manager.cleanup_lower_res_movie_duplicates(dest_dir, video_path)
+
     dest_path = os.path.join(dest_dir, dest_name)
     shutil.move(video_path, dest_path)
     return dest_path

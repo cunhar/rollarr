@@ -693,6 +693,79 @@ def _resolution_rank(fpath: str) -> int:
     return tiers.index(res) if res in tiers else -1
 
 
+def cleanup_lower_res_episode_duplicates(
+    show_title: str,
+    season: int,
+    ep_start: int,
+    ep_end: int,
+    new_video_path: str,
+    dest_dir: str | None = None,
+) -> list[str]:
+    """Remove any existing strictly lower-resolution video files (and sidecars) for the same episode(s)."""
+    new_rank = _resolution_rank(new_video_path)
+    if new_rank <= 0:
+        return []
+    tv_root = get_config('PATH_TV', '/tv') or '/tv'
+    search_root = _find_show_dir(show_title) or dest_dir
+    if not search_root or not os.path.isdir(search_root):
+        return []
+
+    target_eps = set(range(int(ep_start), int(ep_end) + 1))
+    new_real = os.path.realpath(new_video_path)
+    removed: list[str] = []
+
+    for dirpath, _, filenames in os.walk(search_root):
+        for fname in filenames:
+            if os.path.splitext(fname)[1].lower() not in VIDEO_EXTS:
+                continue
+            fpath = os.path.join(dirpath, fname)
+            if os.path.realpath(fpath) == new_real or not is_safe_subpath(fpath, tv_root):
+                continue
+            m = _RE_DISK_EP.search(fname)
+            if not m or int(m.group(1)) != int(season):
+                continue
+            f_start = int(m.group(2))
+            f_end = int(m.group(3)) if (m.group(3) and int(m.group(3)) >= f_start and int(m.group(3)) - f_start <= 6) else f_start
+            file_eps = set(range(f_start, f_end + 1))
+            if not (file_eps & target_eps) or not file_eps.issubset(target_eps):
+                continue
+            if _resolution_rank(fpath) < new_rank:
+                try:
+                    os.remove(fpath)
+                    _remove_companion_subtitles(fpath, tv_root)
+                    removed.append(fpath)
+                    logger.info(f"[MediaManager] Removed lower-res duplicate on upgrade: {fpath}")
+                except OSError:
+                    pass
+    return removed
+
+
+def cleanup_lower_res_movie_duplicates(dest_dir: str, new_video_path: str) -> list[str]:
+    """Remove any existing strictly lower-resolution video files (and sidecars) in a movie folder."""
+    new_rank = _resolution_rank(new_video_path)
+    if new_rank <= 0 or not os.path.isdir(dest_dir):
+        return []
+    movies_root = get_config('PATH_MOVIES', '/movies') or '/movies'
+    new_real = os.path.realpath(new_video_path)
+    removed: list[str] = []
+
+    for fname in os.listdir(dest_dir):
+        if os.path.splitext(fname)[1].lower() not in VIDEO_EXTS:
+            continue
+        fpath = os.path.join(dest_dir, fname)
+        if not os.path.isfile(fpath) or os.path.realpath(fpath) == new_real or not is_safe_subpath(fpath, movies_root):
+            continue
+        if _resolution_rank(fpath) < new_rank:
+            try:
+                os.remove(fpath)
+                _remove_companion_subtitles(fpath, movies_root)
+                removed.append(fpath)
+                logger.info(f"[MediaManager] Removed lower-res movie duplicate on upgrade: {fpath}")
+            except OSError:
+                pass
+    return removed
+
+
 def _scan_show_episode_files_on_disk(show_title: str) -> dict[tuple[int, int], str]:
     """Return a dict mapping (season, episode) -> full file path for on-disk episodes of a show (supports multi-episode SxxExx-Eyy)."""
     found: dict[tuple[int, int], str] = {}
