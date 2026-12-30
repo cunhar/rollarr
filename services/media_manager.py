@@ -466,6 +466,7 @@ def queue_episode(
 
     ep_airdate = airdate or _get_episode_airdate(show, season, episode)
     alt_titles = _get_show_alt_titles(show)
+    nzbgeek.clear_last_error()
     candidates = nzbgeek.search_episode(
         show_title=show_title,
         season=season,
@@ -476,6 +477,9 @@ def queue_episode(
         alt_titles=alt_titles,
     )
     if not candidates:
+        err = nzbgeek.get_last_error()
+        if err:
+            return False, f"NZBgeek error for {show_title} {tag}: {err}"
         return False, f"No NZBgeek results for {show_title} {tag}"
 
     blocked = db.get_blocklisted_guids()
@@ -562,12 +566,16 @@ def queue_movie(movie: dict[str, Any], retry_count: int = 0) -> tuple[bool, str]
         return False, f"Movie '{title}' is already queued"
 
     imdb_id = _resolve_movie_imdb_id(movie)
+    nzbgeek.clear_last_error()
     candidates = nzbgeek.search_movie(
         title=title,
         year=year,
         imdb_id=imdb_id,
     )
     if not candidates:
+        err = nzbgeek.get_last_error()
+        if err:
+            return False, f"NZBgeek error for '{title}': {err}"
         return False, f"No NZBgeek results for '{title}'"
 
     blocked = db.get_blocklisted_guids()
@@ -1757,6 +1765,7 @@ def run_auto_grab() -> dict[str, Any]:
         pref_res = (get_config('PREFERRED_RESOLUTION', '1080p') or '1080p').lower()
         tiers = release_selector.RES_TIERS
         queued_items: list[str] = []
+        error_items: list[str] = []
 
         # 1. Check WANTED movies (with pre-release guard) & DOWNLOADED movies for quality upgrades
         for m in db.list_movies():
@@ -1769,9 +1778,11 @@ def run_auto_grab() -> dict[str, Any]:
                 avail = get_movie_availability(m, fetch_missing=True)
                 if not avail['available']:
                     continue
-                ok, _ = queue_movie(m)
+                ok, reason = queue_movie(m)
                 if ok:
                     queued_items.append(f"Movie: {m['title']}")
+                elif reason.startswith("NZBgeek error"):
+                    error_items.append(reason)
             elif st == 'downloaded' and pref_res in tiers:
                 fpath = m.get('file_path')
                 disk_path = fpath if (fpath and os.path.isfile(fpath)) else find_movie_file_on_disk(m['title'], m.get('year'))
@@ -1823,9 +1834,14 @@ def run_auto_grab() -> dict[str, Any]:
                 if e['aired'] and (e['season'], e['episode']) > watermark
             ][:needed]
             for ep in candidates:
-                ok, _ = queue_episode(show, ep['season'], ep['episode'])
+                ok, reason = queue_episode(show, ep['season'], ep['episode'])
                 if ok:
                     queued_items.append(f"{show['title']} S{ep['season']:02d}E{ep['episode']:02d}")
+                elif reason.startswith("NZBgeek error"):
+                    error_items.append(reason)
+
+        if error_items:
+            _ag_log('warning', error_items[0] + (f" (+{len(error_items) - 1} more)" if len(error_items) > 1 else ""))
 
         if queued_items:
             msg = f"Auto-grab queued {len(queued_items)} item(s): {', '.join(queued_items)}"

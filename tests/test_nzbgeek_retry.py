@@ -52,3 +52,45 @@ def test_long_retry_after_pauses_requests_without_retrying():
             assert g.call_count == 1
     finally:
         nzbgeek._set_blocked_until(0.0)
+
+
+def test_query_records_error_without_apikey_and_clears_on_success():
+    import requests
+    nzbgeek.clear_last_error()
+    err_resp = _resp(429)
+    err_resp.reason = "Too Many Requests"
+    err_resp.raise_for_status.side_effect = requests.exceptions.HTTPError(
+        "429 Client Error: Too Many Requests for url: https://api.nzbgeek.info/api?apikey=SECRET123",
+        response=err_resp,
+    )
+
+    with patch.object(nzbgeek, "get_nzbgeek_url", return_value="https://api.nzbgeek.info"), \
+         patch.object(nzbgeek, "get_nzbgeek_api_key", return_value="SECRET123"), \
+         patch.object(nzbgeek, "_get_with_retry", return_value=err_resp):
+        assert nzbgeek._query({"t": "tvsearch"}) == []
+    err = nzbgeek.get_last_error()
+    assert err == "HTTP 429 Too Many Requests"
+    assert "SECRET123" not in err
+
+    ok_resp = _resp(200)
+    ok_resp.text = "<rss><channel></channel></rss>"
+    ok_resp.raise_for_status.return_value = None
+    with patch.object(nzbgeek, "get_nzbgeek_url", return_value="https://api.nzbgeek.info"), \
+         patch.object(nzbgeek, "get_nzbgeek_api_key", return_value="SECRET123"), \
+         patch.object(nzbgeek, "_get_with_retry", return_value=ok_resp):
+        assert nzbgeek._query({"t": "tvsearch"}) == []
+    assert nzbgeek.get_last_error() is None
+
+
+def test_queue_episode_reports_nzbgeek_error_instead_of_no_results():
+    from services import media_manager
+    show = {"id": 1, "title": "Everwood"}
+    with patch.object(media_manager, "episode_exists_on_disk", return_value=False), \
+         patch.object(media_manager.db, "has_active_download", return_value=False), \
+         patch.object(media_manager, "_get_episode_airdate", return_value=None), \
+         patch.object(media_manager, "_get_show_alt_titles", return_value=[]), \
+         patch.object(media_manager.nzbgeek, "search_episode", return_value=[]), \
+         patch.object(media_manager.nzbgeek, "get_last_error", return_value="HTTP 429 Too Many Requests"):
+        ok, msg = media_manager.queue_episode(show, 3, 21)
+    assert ok is False
+    assert msg == "NZBgeek error for Everwood S03E21: HTTP 429 Too Many Requests"

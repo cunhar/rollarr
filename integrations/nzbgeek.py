@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import time
 import logging
+import threading
 import xml.etree.ElementTree as ET
 from typing import Any
 
@@ -21,11 +22,35 @@ _HEADERS = {'User-Agent': 'Rolarr/1.0'}
 _RETRY_DELAYS = (3, 8, 20)  # seconds between retries on HTTP 429/503
 _MAX_WAIT = 30.0            # Retry-After above this is treated as a long cooldown (no retries)
 _blocked_until = 0.0        # epoch time until which we skip NZBgeek requests entirely
+_thread_state = threading.local()
 
 
 def _set_blocked_until(ts: float) -> None:
     global _blocked_until
     _blocked_until = ts
+
+
+def _set_last_error(msg: str | None) -> None:
+    _thread_state.last_error = msg
+
+
+def clear_last_error() -> None:
+    """Clear the last NZBgeek search error recorded on the current thread."""
+    _set_last_error(None)
+
+
+def get_last_error() -> str | None:
+    """Return the last NZBgeek search error recorded on the current thread, if any."""
+    return getattr(_thread_state, 'last_error', None)
+
+
+def _format_request_error(exc: Exception) -> str:
+    """Format a request exception concisely without exposing the API key query param."""
+    resp = getattr(exc, 'response', None)
+    if resp is not None:
+        reason = getattr(resp, 'reason', '') or ''
+        return f"HTTP {resp.status_code} {reason}".strip()
+    return re.sub(r'([?&]apikey=)[^&\s]+', r'\1***', str(exc))
 
 logger = logging.getLogger(__name__)
 
@@ -140,6 +165,7 @@ def _query(params: dict[str, Any]) -> list[dict[str, Any]]:
     api_key = get_nzbgeek_api_key()
     if not url or not api_key:
         logger.warning("[NZBgeek] URL or API key not configured")
+        _set_last_error("NZBgeek URL or API key not configured")
         return []
 
     endpoint = f"{url}/api" if not url.endswith('/api') else url
@@ -147,8 +173,12 @@ def _query(params: dict[str, Any]) -> list[dict[str, Any]]:
     try:
         resp = _get_with_retry(endpoint, params=full_params, timeout=15)
         resp.raise_for_status()
-        return _parse_newznab_xml(resp.text)
+        items = _parse_newznab_xml(resp.text)
+        _set_last_error(None)
+        return items
     except Exception as exc:
+        err_msg = _format_request_error(exc)
+        _set_last_error(err_msg)
         logger.warning(f"[NZBgeek] Search request failed ({params.get('t')}): {exc}")
         return []
 
